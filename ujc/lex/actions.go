@@ -70,6 +70,21 @@ func (actions *Actions) SearchWord(ctx *gin.Context) {
 	uniresp.WriteJSONResponse(ctx.Writer, resp)
 }
 
+// Sample godoc
+// @Summary      Returns random list of example words
+// @Produce      json
+// @Success      200 {object} []string
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /dictionary/lex/sample [get]
+func (actions *Actions) Sample(ctx *gin.Context) {
+	words, err := GetRandomUniqueWords(ctx, actions.db.DB())
+	if err != nil {
+		uniresp.RespondWithErrorJSON(ctx, err, http.StatusInternalServerError)
+		return
+	}
+	uniresp.WriteJSONResponse(ctx.Writer, words)
+}
+
 func NewActions(db *mysql.Adapter, dictActions *dictActions.Actions, sourcePriority []Source) *Actions {
 	return &Actions{
 		db:             db,

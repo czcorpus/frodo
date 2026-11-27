@@ -322,6 +322,10 @@ func main() {
 		"/dictionary/lex/:corpusId/search/:term",
 		lexActionsHandler.SearchWord,
 	)
+	engine.GET(
+		"/dictionary/lex/sample",
+		lexActionsHandler.Sample,
+	)
 
 	engine.GET(
 		"/dictionary/:corpusId/querySuggestions/:term",

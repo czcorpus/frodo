@@ -581,3 +581,34 @@ func preferEqual(a, b, target string) int {
 	}
 	return 0
 }
+
+const randomUniqueWordsLimit = 20
+
+// GetRandomUniqueWords returns up to 20 random distinct lemmas from lex_dictionary
+func GetRandomUniqueWords(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(
+		ctx,
+		"SELECT lemma "+
+			"FROM (SELECT DISTINCT lemma FROM lex_dictionary) AS l "+
+			"ORDER BY RAND() "+
+			"LIMIT ?",
+		randomUniqueWordsLimit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get random unique words: %w", err)
+	}
+	defer rows.Close()
+
+	words := make([]string, 0, randomUniqueWordsLimit)
+	for rows.Next() {
+		var lemma string
+		if err := rows.Scan(&lemma); err != nil {
+			return nil, fmt.Errorf("failed to scan random unique word: %w", err)
+		}
+		words = append(words, lemma)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read random unique words: %w", err)
+	}
+	return words, nil
+}
