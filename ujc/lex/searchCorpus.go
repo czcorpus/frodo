@@ -394,12 +394,20 @@ func createTagKeyPattern(key LexKey) string {
 // findCorpusEntry finds corpus entry for the lex item. Multi-word terms are searched
 // word by word and merged into a single entry. Words not found in corpus are replaced
 // with minimal entries created from lexicon data.
+// fieldAt returns i-th field or the default value if missing
+func fieldAt(fields []string, i int, def string) string {
+	if i < len(fields) {
+		return fields[i]
+	}
+	return def
+}
+
 func (actions *Actions) findCorpusEntry(ctx context.Context, corpus corpusRef, item LexItem, lemmatized LemmatizedTerm) (*dictionary.Lemma, error) {
 	multiWord := lemmatized.isMultiWord()
 	specifier := util.Ternary(multiWord, "", corpusSpecifier(item.Key))
 	tagKeyPattern := util.Ternary(multiWord, "", createTagKeyPattern(item.Key))
 	// use lemmatized term only for multi-word terms, otherwise use the lemma from lexicon
-	lemmas := strings.Fields(util.Ternary(multiWord, lemmatized.Lemma, item.Key.Lemma))
+	lemmas := strings.Fields(lemmatized.Lemma)
 	sublemmas := strings.Fields(util.Ternary(multiWord, lemmatized.Sublemma, item.Key.Lemma))
 	pos := util.Ternary(multiWord, "", item.Key.Pos)
 
@@ -409,9 +417,11 @@ func (actions *Actions) findCorpusEntry(ctx context.Context, corpus corpusRef, i
 
 	entries := make([]*dictionary.Lemma, 0, len(sublemmas))
 	for i, sublemma := range sublemmas {
-		lemma := sublemma
-		if i < len(lemmas) {
-			lemma = lemmas[i]
+		// single word is searched by sublemma only, corpus lemma may differ
+		// (e.g. lex "děd" vs. corp lemma "děda" with sublemma "děd")
+		lemma := ""
+		if multiWord {
+			lemma = fieldAt(lemmas, i, sublemma)
 		}
 		entry, err := actions.searchCorpusEntry(ctx, corpus, lemma, sublemma, pos, tagKeyPattern)
 		if err != nil {
