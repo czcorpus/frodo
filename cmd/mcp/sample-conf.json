@@ -1,0 +1,20 @@
+{
+  "db": {
+    "host": "localhost:3306",
+    "name": "liveattrs",
+    "user": "readonly_user",
+    "password": "..."
+  },
+  "server": {
+    "listenAddress": "127.0.0.1:8095"
+  },
+  "logging": {
+    "path": "",
+    "level": "info"
+  },
+  "maxDistinctValues": 200000,
+  "indexTTLSecs": 21600,
+  "tablesTTLSecs": 600,
+  "toolTimeoutSecs": 60,
+  "prewarm": ["syn2020"]
+}

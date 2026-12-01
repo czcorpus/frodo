@@ -31,5 +31,6 @@ go.work.sum
 frodo
 /mkdict
 /ssjc
+/frodo-mcp
 conf*.json
 docs/*

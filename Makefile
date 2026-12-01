@@ -7,21 +7,22 @@ SERVER_BIN := frodo
 DICTBUILDER_BIN := mkdict
 SSJC_BIN := ssjc
 FRODOJW_BIN := frodojw
+MCP_BIN := frodo-mcp
 
 BIN_DIR := .
 DOCS_DIR := docs
 
-.PHONY: all build server devbuild server-dev dictbuilder ssjc frodojw dictbuilder-dev test swagger clean help
+.PHONY: all build server devbuild server-dev dictbuilder ssjc frodojw mcp dictbuilder-dev test swagger clean help
 
 all: build test
 
-build: server dictbuilder ssjc frodojw
+build: server dictbuilder ssjc frodojw mcp
 
 server:
 	@$(MAKE) swagger
 	go build $(LDFLAGS) -o $(BIN_DIR)/$(SERVER_BIN) ./cmd/server
 
-devbuild: server-dev dictbuilder-dev ssjc frodojw
+devbuild: server-dev dictbuilder-dev ssjc frodojw mcp
 
 server-dev:
 	go build $(LDFLAGS) -o $(BIN_DIR)/$(SERVER_BIN) ./cmd/server
@@ -34,6 +35,9 @@ ssjc:
 
 frodojw:
 	go build $(LDFLAGS) -o $(BIN_DIR)/$(FRODOJW_BIN) ./cmd/frodojw
+
+mcp:
+	go build $(LDFLAGS) -o $(BIN_DIR)/$(MCP_BIN) ./cmd/mcp
 
 dictbuilder-dev:
 	go build $(LDFLAGS) -o $(BIN_DIR)/$(DICTBUILDER_BIN) ./cmd/dictbuilder
@@ -53,6 +57,7 @@ clean:
 	@rm -f $(BIN_DIR)/${DICTBUILDER_BIN}
 	@rm -f $(BIN_DIR)/${SSJC_BIN}
 	@rm -f $(BIN_DIR)/${FRODOJW_BIN}
+	@rm -f $(BIN_DIR)/${MCP_BIN}
 	@rm -rf $(DOCS_DIR)
 
 deps:
@@ -71,6 +76,7 @@ help:
 	@echo "  dictbuilder   - Build dictbuilder binary"
 	@echo "  ssjc          - Build SSJC binary"
 	@echo "  frodojw       - Build FRODO Job Watch (terminal UI for jobs)"
+	@echo "  mcp           - Build text types search MCP server (frodo-mcp)"
 	@echo "  test          - Run tests"
 	@echo "  test-coverage - Run tests with coverage"
 	@echo "  swagger       - Generate swagger documentation"
