@@ -20,6 +20,39 @@ database** - it does not need Frodo's HTTP API.
   (so e.g. `v13ud_cs` finds `intercorp_v13ud_cs` in the shared `intercorp_v13ud` table); they are
   loaded in the background on startup and cached for `indexTTLSecs`.
 
+## Usage notes (optional)
+
+Some corpus conventions cannot be inferred from data - e.g. in `syn2025`, both `doc.author`
+and `text.author` exist, but `text.author` is filled only for documents containing several
+independent texts (newspaper articles). Such knowledge can be stored in optional tables
+(see [notes-schema.sql](notes-schema.sql)) and is passed to LLMs as `usageNotes`:
+
+* `mcp_convention` + `mcp_convention_note` - notes shared by multiple corpora
+  (e.g. a "CNC doc/text" convention); `description` is for maintainers only
+* `mcp_corpus_convention` - links corpora to conventions (M:N)
+* `mcp_corpus_note` - corpus-specific notes
+
+A note applies to the whole corpus (`struct` and `attr` are NULL), a structure (`struct` only)
+or an attribute (`struct` + `attr`, e.g. `text` + `author`). Convention notes go first,
+corpus-specific ones follow; nothing is overridden. Notes of structures/attributes the corpus
+does not have are omitted.
+
+* `text_types_attributes` - corpus and structure notes in `usageNotes`, attribute notes
+  in each attribute's `usageNotes`
+* `text_types_search` - corpus notes plus notes of attributes (and their structures) found
+  in hits (or of the searched `attr`)
+
+Notes are reloaded every `tablesTTLSecs`. If the tables do not exist, no notes are provided.
+Write notes as short, prescriptive English instructions for a query writer, e.g.:
+
+```sql
+INSERT INTO mcp_convention (name, description) VALUES ('cnc_doc_text', 'doc/text in SYN corpora');
+INSERT INTO mcp_convention_note (convention_id, `struct`, attr, note) VALUES
+  (1, 'text', NULL, 'An independent text within a doc (e.g. a newspaper article).'),
+  (1, 'text', 'author', 'Filled only for docs with several independent texts. For the author of a book/work use doc.author.');
+INSERT INTO mcp_corpus_convention (corpus_id, convention_id) VALUES ('syn2025', 1);
+```
+
 ## How it works
 
 * Tables are discovered via `information_schema` (`*_liveattrs_entry`); auxiliary

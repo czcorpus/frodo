@@ -119,7 +119,9 @@ func main() {
 		server.WithInstructions(
 			"Tools for searching text types (structural attribute values like authors, titles, "+
 				"genres, publication years) of corpora. Use `text_types_search` to find out the exact "+
-				"form of a value (and its attribute) before writing a CQL query restricted to some texts.",
+				"form of a value (and its attribute) before writing a CQL query restricted to some texts. "+
+				"Responses may contain `usageNotes` describing corpus-specific meaning of structures and "+
+				"attributes - follow them when choosing between similar attributes.",
 		),
 	)
 	registerTools(srv, &Engine{store: store}, conf)

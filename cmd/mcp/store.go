@@ -164,6 +164,9 @@ type Store struct {
 
 	// tableCorpora caches distinct `corpus_id` values of each table
 	tableCorpora map[string]cachedCorpusIDs // key = table name
+
+	// notes contains (optional) usage notes of corpora
+	notes *notesCache
 }
 
 type cachedCorpusIDs struct {
