@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -33,6 +34,7 @@ type searchHit struct {
 
 	score matchKind
 	isID  bool
+	col   string
 }
 
 type searchResult struct {
@@ -44,6 +46,10 @@ type searchResult struct {
 	Truncated    bool        `json:"truncated"`
 	Hits         []searchHit `json:"hits"`
 	Notes        []string    `json:"notes,omitempty"`
+
+	// UsageNotes describe how the corpus (and its structures
+	// and attributes found in hits) should be used in queries
+	UsageNotes *usageNotes `json:"usageNotes,omitempty"`
 }
 
 type attrInfo struct {
@@ -51,12 +57,19 @@ type attrInfo struct {
 	Cardinality int64    `json:"cardinality"`
 	Estimated   bool     `json:"cardinalityEstimated,omitempty"`
 	TopValues   []string `json:"topValues,omitempty"`
+
+	// UsageNotes describe how the attribute should be used in queries
+	UsageNotes []string `json:"usageNotes,omitempty"`
 }
 
 type attrsResult struct {
-	Corpus string     `json:"corpus"`
-	Table  string     `json:"table"`
-	Attrs  []attrInfo `json:"attrs"`
+	Corpus string `json:"corpus"`
+	Table  string `json:"table"`
+
+	// UsageNotes contain corpus and structure level notes
+	// (attribute notes are attached to individual attributes)
+	UsageNotes *usageNotes `json:"usageNotes,omitempty"`
+	Attrs      []attrInfo  `json:"attrs"`
 }
 
 type Engine struct {
@@ -85,6 +98,7 @@ func newHit(col string, e valueEntry, m matchKind) searchHit {
 		CQL:       cqlWithin(col, e.Value),
 		score:     score,
 		isID:      isIDAttr(col),
+		col:       col,
 	}
 }
 
@@ -153,6 +167,7 @@ func (eng *Engine) Search(
 			ans.Hits = ans.Hits[:limit]
 			ans.Truncated = true
 		}
+		eng.attachSearchNotes(ctx, idx, ans, cols, attr)
 		return ans, nil
 	}
 
@@ -220,7 +235,36 @@ func (eng *Engine) Search(
 	if len(hits) > 0 {
 		ans.Hits = hits
 	}
+	eng.attachSearchNotes(ctx, idx, ans, cols, attr)
 	return ans, nil
+}
+
+// attachSearchNotes adds usage notes relevant for the search result - i.e. corpus
+// notes and notes of attributes (and their structures) found in hits. If the search
+// was restricted to an attribute, its notes are included even if there are no hits.
+func (eng *Engine) attachSearchNotes(
+	ctx context.Context,
+	idx *corpusIndex,
+	ans *searchResult,
+	searchedCols []*columnIndex,
+	attr string,
+) {
+	notes := eng.store.CorpusNotes(ctx, idx.CorpusID)
+	if notes == nil {
+		return
+	}
+	var cols []string
+	if attr != "" {
+		for _, c := range searchedCols {
+			cols = append(cols, c.Column)
+		}
+	}
+	for _, h := range ans.Hits {
+		if !slices.Contains(cols, h.col) {
+			cols = append(cols, h.col)
+		}
+	}
+	ans.UsageNotes = notes.view(cols, true)
 }
 
 // Attributes lists all text type attributes of a corpus with their
@@ -235,6 +279,12 @@ func (eng *Engine) Attributes(ctx context.Context, corpusID string, numTopValues
 		Table:  idx.Table.Name,
 		Attrs:  make([]attrInfo, len(idx.Columns)),
 	}
+	notes := eng.store.CorpusNotes(ctx, idx.CorpusID)
+	cols := make([]string, len(idx.Columns))
+	for i, c := range idx.Columns {
+		cols[i] = c.Column
+	}
+	ans.UsageNotes = notes.view(cols, false)
 	for i, c := range idx.Columns {
 		item := attrInfo{
 			Attr:        colToAttr(c.Column),
@@ -243,6 +293,9 @@ func (eng *Engine) Attributes(ctx context.Context, corpusID string, numTopValues
 		}
 		for j := 0; j < numTopValues && j < len(c.Values); j++ {
 			item.TopValues = append(item.TopValues, c.Values[j].Value)
+		}
+		if notes != nil {
+			item.UsageNotes = notes.Attrs[c.Column]
 		}
 		ans.Attrs[i] = item
 	}

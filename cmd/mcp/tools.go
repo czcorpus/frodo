@@ -39,6 +39,11 @@ const (
 	dfltMaxCorporaItems = 30
 )
 
+// usageNotesToolDesc describes optional usage notes in tool responses
+const usageNotesToolDesc = "The response may contain `usageNotes` describing corpus-specific conventions " +
+	"(e.g. which of similar attributes like `doc.author` and `text.author` to use) - always follow them " +
+	"when choosing an attribute for a query."
+
 type toolHandler = server.ToolHandlerFunc
 
 // withLogging adds timeout and logging to a tool handler
@@ -116,7 +121,8 @@ func registerTools(srv *server.MCPServer, eng *Engine, conf *Conf) {
 				"Each hit contains the attribute name, the exact value, match quality (exact > word > prefix > substring > fuzzy), " +
 				"number of records (typically documents) and corpus positions (tokens) having the value " +
 				"and a ready-to-use CQL `within` expression. " +
-				"If `query` is empty and `attr` is set, the most frequent values of the attribute are listed.",
+				"If `query` is empty and `attr` is set, the most frequent values of the attribute are listed. " +
+				usageNotesToolDesc,
 		),
 		mcp.WithString(
 			"corpus_id",
@@ -171,7 +177,8 @@ func registerTools(srv *server.MCPServer, eng *Engine, conf *Conf) {
 		mcp.WithDescription(
 			"List all text type attributes (structural attributes like `doc.author`, `text.srclang`) available " +
 				"for a corpus, along with their number of distinct values and a few most frequent values " +
-				"(the values show the exact format, e.g. `en: angličtina`, which must be used in CQL queries).",
+				"(the values show the exact format, e.g. `en: angličtina`, which must be used in CQL queries). " +
+				usageNotesToolDesc,
 		),
 		mcp.WithString(
 			"corpus_id",
