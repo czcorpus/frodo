@@ -1,4 +1,4 @@
-// Copyright 2026 Tomas Machalek <tomas.machalek@gmail.com>
+// Copyright 2026 Martin Zimandl <martin.zimandl@gmail.com>
 // Copyright 2026 Institute of the Czech National Corpus,
 // Faculty of Arts, Charles University
 //
@@ -67,6 +67,7 @@ type generateSearchArgs struct {
 
 type testArgs struct {
 	verbose bool
+	check   string
 }
 
 type saveArgs struct {
@@ -274,6 +275,7 @@ func main() {
 	// Define flags for test variant subcommand
 	var testOpts testArgs
 	testCmd.BoolVar(&testOpts.verbose, "verbose", false, "display expected/actual on fail")
+	testCmd.StringVar(&testOpts.check, "check", string(testCheckAll), "checked data: all, sources (variant data without CQL), cql")
 
 	// Define flags for save variant subcommand
 	var saveOpts saveArgs
@@ -337,7 +339,7 @@ func main() {
 		if err := testCmd.Parse(os.Args[2:]); err != nil {
 			os.Exit(1)
 		}
-		if err := runVariantTest(testCmd.Arg(0), testOpts.verbose); err != nil {
+		if err := runVariantTest(testCmd.Arg(0), testCheck(testOpts.check), testOpts.verbose); err != nil {
 			fmt.Fprintf(os.Stderr, "test failed: %v\n", err)
 			os.Exit(1)
 		}

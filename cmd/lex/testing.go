@@ -1,4 +1,4 @@
-// Copyright 2026 Tomas Machalek <tomas.machalek@gmail.com>
+// Copyright 2026 Martin Zimandl <martin.zimandl@gmail.com>
 // Copyright 2026 Institute of the Czech National Corpus,
 // Faculty of Arts, Charles University
 //
@@ -54,7 +54,58 @@ func resolveTestPath(cfgPath, p string) string {
 	return filepath.Join(filepath.Dir(cfgPath), p)
 }
 
-func runVariantTest(cfgPath string, verbose bool) error {
+// testCheck selects which part of the extra data is checked
+type testCheck string
+
+const (
+	testCheckAll     testCheck = "all"
+	testCheckSources testCheck = "sources"
+	testCheckCQL     testCheck = "cql"
+)
+
+func (c testCheck) validate() error {
+	switch c {
+	case testCheckAll, testCheckSources, testCheckCQL:
+		return nil
+	}
+	return fmt.Errorf("invalid check %q, use %s, %s or %s", c, testCheckAll, testCheckSources, testCheckCQL)
+}
+
+func (c testCheck) includes(other testCheck) bool {
+	return c == testCheckAll || c == other
+}
+
+// withoutCQL returns extra data without CQL queries
+func withoutCQL(data []lex.LexExtraData) []lex.LexExtraData {
+	result := make([]lex.LexExtraData, len(data))
+	for i, item := range data {
+		item.CQL = nil
+		result[i] = item
+	}
+	return result
+}
+
+// extractCQL returns CQL queries of extra data
+func extractCQL(data []lex.LexExtraData) []map[string]string {
+	result := make([]map[string]string, len(data))
+	for i, item := range data {
+		result[i] = item.CQL
+	}
+	return result
+}
+
+// printTestDiff prints the diff of expected and actual data
+func printTestDiff(label string, expected, actual any, verbose bool) {
+	fmt.Printf("  %s differ:\n", label)
+	expb, _ := json.MarshalIndent(expected, "", "  ")
+	actb, _ := json.MarshalIndent(actual, "", "  ")
+	printDiff(string(expb), string(actb), verbose)
+}
+
+func runVariantTest(cfgPath string, check testCheck, verbose bool) error {
+	if err := check.validate(); err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return fmt.Errorf("cannot read test config: %w", err)
@@ -149,11 +200,18 @@ tests:
 			continue tests
 		}
 
-		if !reflect.DeepEqual(expectedExtraData, actualExtraData) {
+		expectedSources, actualSources := withoutCQL(expectedExtraData), withoutCQL(actualExtraData)
+		expectedCQL, actualCQL := extractCQL(expectedExtraData), extractCQL(actualExtraData)
+		sourcesFailed := check.includes(testCheckSources) && !reflect.DeepEqual(expectedSources, actualSources)
+		cqlFailed := check.includes(testCheckCQL) && !reflect.DeepEqual(expectedCQL, actualCQL)
+		if sourcesFailed || cqlFailed {
 			fmt.Printf("[%d] FAIL term=%s | %s\n", i, term, description)
-			expb, _ := json.MarshalIndent(expectedExtraData, "", "  ")
-			actb, _ := json.MarshalIndent(actualExtraData, "", "  ")
-			printDiff(string(expb), string(actb), verbose)
+			if sourcesFailed {
+				printTestDiff(string(testCheckSources), expectedSources, actualSources, verbose)
+			}
+			if cqlFailed {
+				printTestDiff(string(testCheckCQL), expectedCQL, actualCQL, verbose)
+			}
 			failed++
 			continue tests
 		}
