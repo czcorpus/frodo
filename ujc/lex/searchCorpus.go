@@ -477,16 +477,12 @@ func attachCorpusSource(item *LexItem, entry *dictionary.Lemma) {
 	}
 }
 
-// ensureSearchedForm adds the searched term to forms of the entry,
-// if the entry belongs to the searched candidate and the form is missing
-func ensureSearchedForm(entry *dictionary.Lemma, candidateSublemma, searchTerm, formSublemma string) {
-	belongsToCandidate := slices.ContainsFunc(entry.Sublemmas, func(s dictionary.Sublemma) bool {
-		return s.Value == candidateSublemma
-	})
+// ensureSearchedForm adds the searched term to forms of the entry if the form is missing
+func ensureSearchedForm(entry *dictionary.Lemma, searchTerm, formSublemma string) {
 	hasForm := slices.ContainsFunc(entry.Forms, func(f dictionary.Form) bool {
 		return f.Value == searchTerm
 	})
-	if belongsToCandidate && !hasForm {
+	if !hasForm {
 		entry.Forms = append(entry.Forms, dictionary.Form{Value: searchTerm, Sublemma: formSublemma})
 	}
 }

@@ -100,22 +100,40 @@ func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string)
 // reflexive particles stripped from the end of the searched term
 var reflexiveParticles = []string{"si", "sis", "se", "ses"}
 
-// generatePossibleSearchTerms returns the term without reflexive particle
-// followed by its "se" and "si" variants
-func generatePossibleSearchTerms(searchTerm string) []string {
-	baseTerm := searchTerm
-	parts := strings.Fields(searchTerm)
+// splitReflexive splits the multi-word term into its base and trailing
+// reflexive particle, the particle is empty if the term has none
+func splitReflexive(term string) (string, string) {
+	parts := strings.Fields(term)
 	if len(parts) > 1 {
 		lastPart := parts[len(parts)-1]
 		if collections.SliceContains(reflexiveParticles, lastPart) {
-			baseTerm = strings.Join(parts[:len(parts)-1], " ")
+			return strings.Join(parts[:len(parts)-1], " "), lastPart
 		}
 	}
+	return term, ""
+}
+
+// generatePossibleSearchTerms returns the term without reflexive particle
+// followed by its "se" and "si" variants
+func generatePossibleSearchTerms(searchTerm string) []string {
+	baseTerm, _ := splitReflexive(searchTerm)
 	return []string{
 		baseTerm,
 		baseTerm + " se",
 		baseTerm + " si",
 	}
+}
+
+// searchedLexTerm returns the lex term the user searched for, i.e. the candidate term
+// with the reflexive particle of the searched term. The candidate may be found
+// by another variant of the searched term (e.g. "smát" for "smát se").
+func searchedLexTerm(candidateTerm, searchTerm string) string {
+	candidateBase, _ := splitReflexive(candidateTerm)
+	_, particle := splitReflexive(searchTerm)
+	if particle == "" {
+		return candidateBase
+	}
+	return candidateBase + " " + particle
 }
 
 // findCandidates tries the term and its "se"/"si" variants and returns lexicon candidates
@@ -199,6 +217,9 @@ func (actions *Actions) matchCorpusEntries(
 		return nil, err
 	}
 
+	// the searched form belongs only to the variant the user searched for
+	searchedLemma := searchedLexTerm(usedCandidate.Term, searchTerm)
+
 	variants := make([]dictionary.Lemma, 0, len(lexItems))
 	for i, item := range lexItems {
 		lemmatized, err := actions.lemmatizeLexItem(ctx, corpus, item.Key.Lemma, lexLemmatized)
@@ -215,7 +236,9 @@ func (actions *Actions) matchCorpusEntries(
 			attachCorpusSource(&item, entry)
 		}
 		entry.ID = entryID(entry.ID, i)
-		ensureSearchedForm(entry, usedCandidate.Sublemma, searchTerm, lemmatized.Sublemma)
+		if item.Key.Lemma == searchedLemma {
+			ensureSearchedForm(entry, searchTerm, lemmatized.Sublemma)
+		}
 		entry.ExtraData = LexExtraData{
 			CorpusId: corpus.ID,
 			Variant:  item,
