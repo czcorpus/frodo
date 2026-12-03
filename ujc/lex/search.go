@@ -17,8 +17,10 @@
 package lex
 
 import (
+	"cmp"
 	"context"
 	"frodo/dictionary"
+	"slices"
 	"strings"
 
 	"github.com/czcorpus/cnc-gokit/collections"
@@ -162,8 +164,10 @@ func (actions *Actions) findCandidates(ctx context.Context, corpusId, searchTerm
 	return nil, typoSuggestions, nil
 }
 
-// resolveLexItems finds all lexicon variants of the candidate, joins their source data
-// and applies source-specific transformations.
+// resolveLexItems finds all lexicon variants of the candidate and its "se"/"si" terms,
+// joins their source data and applies source-specific transformations. Each term
+// is searched in its own main source, so the variants do not depend on which term
+// the candidate was found by.
 func (actions *Actions) resolveLexItems(ctx context.Context, candidate LemmatizedTerm) ([]LexItem, error) {
 	db := actions.db.DB()
 
@@ -171,6 +175,16 @@ func (actions *Actions) resolveLexItems(ctx context.Context, candidate Lemmatize
 	for _, searchTermVariant := range generatePossibleSearchTerms(candidate.Term) {
 		searchCandidate := candidate
 		searchCandidate.Term = searchTermVariant
+		if searchTermVariant != candidate.Term {
+			source, err := actions.findMainSource(ctx, searchTermVariant)
+			if err != nil {
+				return nil, err
+			}
+			if source == "" {
+				continue
+			}
+			searchCandidate.Source = source
+		}
 		data, err := SearchVariants(ctx, db, searchCandidate)
 		if err != nil {
 			return nil, err
@@ -180,8 +194,13 @@ func (actions *Actions) resolveLexItems(ctx context.Context, candidate Lemmatize
 	if len(lexItems) == 0 {
 		return nil, nil
 	}
+	// the same variant may be found in more sources (e.g. by the group of another term),
+	// the variant of the source with the highest priority is kept (see DTIJCR__MergeItems)
+	slices.SortStableFunc(lexItems, func(a, b LexItem) int {
+		return cmp.Compare(sourcePriorityIndex(actions.sourcePriority, a.VariantSource), sourcePriorityIndex(actions.sourcePriority, b.VariantSource))
+	})
 
-	env := TransformEnv{DB: db, SourcePriority: actions.sourcePriority, VariantSource: candidate.Source}
+	env := TransformEnv{DB: db, SourcePriority: actions.sourcePriority}
 	lexItems, err := ApplyTransformations(ctx, env, lexItems, preSourceTransforms...)
 	if err != nil {
 		return nil, err

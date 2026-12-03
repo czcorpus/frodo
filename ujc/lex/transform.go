@@ -20,6 +20,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 
 	"github.com/czcorpus/cnc-gokit/collections"
 	"github.com/rs/zerolog/log"
@@ -29,8 +30,6 @@ import (
 type TransformEnv struct {
 	DB             *sql.DB
 	SourcePriority []Source
-	// main source of the searched variants
-	VariantSource Source
 }
 
 type LexTransform func(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error)
@@ -68,6 +67,15 @@ func samePlurality(sources []LexID) bool {
 	return true
 }
 
+// sourcePriorityIndex returns the priority index of the source,
+// sources missing in the priority list come last
+func sourcePriorityIndex(sourcePriority []Source, src Source) int {
+	if i := slices.Index(sourcePriority, src); i >= 0 {
+		return i
+	}
+	return len(sourcePriority)
+}
+
 func sourceHasHigherPriority(sourcePriority []Source, src, other Source) bool {
 	if src == other {
 		return false
@@ -97,9 +105,9 @@ func ApplyTransformations(ctx context.Context, env TransformEnv, variants []LexI
 	return variants, nil
 }
 
-// SortVariants sorts variants by data of the main source
+// SortVariants sorts variants by data of their variant sources
 func SortVariants(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
-	return sortVariants(variants, env.VariantSource), nil
+	return sortVariants(variants), nil
 }
 
 // ResolveGroups assigns groups to variants, variants with the same PoS (see groupPos),
@@ -194,14 +202,16 @@ func DTIJCR__ResolvePos(ctx context.Context, env TransformEnv, variants []LexIte
 	return variants, nil
 }
 
+// IJP__C_Is_NAP joins C and N|A|P items of IJP and other sources,
+// the variant source of each item decides the direction
 func IJP__C_Is_NAP(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
-	// if IJP is higher than used source, there should be no ijp data
-	if sourceHasHigherPriority(env.SourcePriority, SourceIJP, env.VariantSource) {
-		return variants, nil
+	for i, item := range variants {
+		// if IJP is higher than used source, there should be no ijp data
+		if sourceHasHigherPriority(env.SourcePriority, SourceIJP, item.VariantSource) {
+			continue
 
-	} else if env.VariantSource == SourceIJP {
-		// join C from other sources to NAP in IJP
-		for i, item := range variants {
+		} else if item.VariantSource == SourceIJP {
+			// join C from other sources to NAP in IJP
 			if item.PosSource == SourceIJP && (item.Key.Pos == PosNoun || item.Key.Pos == PosAdj || item.Key.Pos == PosPron) && len(item.Sources) == 1 {
 				search := LexKey{
 					Lemma:       item.Key.Lemma,
@@ -220,11 +230,9 @@ func IJP__C_Is_NAP(ctx context.Context, env TransformEnv, variants []LexItem) ([
 					variants[i].Sources = sources
 				}
 			}
-		}
 
-	} else {
-		// join NAP from IJP to C in used source
-		for i, item := range variants {
+		} else {
+			// join NAP from IJP to C in used source
 			if !item.HasSource(SourceIJP) && item.Key.Pos == PosNum && item.Key.Uninflected == UninflectedFalse {
 				for _, pos := range []string{PosNoun, PosAdj, PosPron} {
 					search := LexKey{
@@ -277,14 +285,12 @@ func IJP__ResolveVariantKey(ctx context.Context, env TransformEnv, variants []Le
 
 func IJP__RemoveUninflected(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
 	// remove ijp source from uninflected data if inflected variant exists
-	if env.VariantSource != SourceIJP {
-		for i, item := range variants {
-			if item.Key.Uninflected == UninflectedTrue && item.HasSource(SourceIJP) {
-				search := item.Key
-				search.Uninflected = UninflectedFalse
-				if hasVariant(search, variants) {
-					delete(variants[i].Sources, SourceIJP)
-				}
+	for i, item := range variants {
+		if item.VariantSource != SourceIJP && item.Key.Uninflected == UninflectedTrue && item.HasSource(SourceIJP) {
+			search := item.Key
+			search.Uninflected = UninflectedFalse
+			if hasVariant(search, variants) {
+				delete(variants[i].Sources, SourceIJP)
 			}
 		}
 	}

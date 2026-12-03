@@ -23,6 +23,19 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestSortVariantsMixedSources(t *testing.T) {
+	variants := []LexItem{
+		{Key: LexKey{Lemma: "smát si", Pos: PosVerb}, VariantSource: SourceIJP},
+		{Key: LexKey{Lemma: "smát se", Pos: PosVerb}, VariantSource: SourceASSC, Sources: map[Source][]LexID{
+			SourceASSC: {{ID: "1", GroupOrder: 1}},
+		}},
+	}
+	// variant without data of its source must not panic
+	sorted := sortVariants(variants)
+	assert.Equal(t, "smát si", sorted[0].Key.Lemma)
+	assert.Equal(t, "smát se", sorted[1].Key.Lemma)
+}
+
 func TestResolveGroups(t *testing.T) {
 	assc := map[Source][]LexID{SourceASSC: {{ID: "1"}}}
 	ijp := map[Source][]LexID{SourceIJP: {{ID: "2"}}}
@@ -51,4 +64,21 @@ func TestResolveGroups(t *testing.T) {
 		groups[i] = v.Group
 	}
 	assert.Equal(t, []int{1, 2, 1, 3, 3, 3, 4, 4, 5, 0, 0}, groups)
+}
+
+func TestIJPRemoveUninflectedPerItem(t *testing.T) {
+	variants := []LexItem{
+		{Key: LexKey{Lemma: "fajn", Pos: PosAdj, Uninflected: UninflectedTrue}, VariantSource: SourceASSC, Sources: map[Source][]LexID{
+			SourceASSC: {{ID: "1"}}, SourceIJP: {{ID: "2"}},
+		}},
+		{Key: LexKey{Lemma: "fajn", Pos: PosAdj, Uninflected: UninflectedTrue}, VariantSource: SourceIJP, Sources: map[Source][]LexID{
+			SourceIJP: {{ID: "2"}},
+		}},
+		{Key: LexKey{Lemma: "fajn", Pos: PosAdj, Uninflected: UninflectedFalse}, VariantSource: SourceASSC},
+	}
+	result, err := IJP__RemoveUninflected(context.Background(), TransformEnv{}, variants)
+	assert.NoError(t, err)
+	assert.False(t, result[0].HasSource(SourceIJP))
+	// items of IJP keep their source data
+	assert.True(t, result[1].HasSource(SourceIJP))
 }
