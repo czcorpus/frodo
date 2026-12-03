@@ -17,11 +17,45 @@
 package lex
 
 import (
+	"fmt"
 	"frodo/dictionary"
+	"slices"
 	"strings"
 
 	"github.com/czcorpus/cnc-gokit/util"
+	"github.com/czcorpus/mquery-common/corp"
 )
+
+const (
+	// reflexiveMeetRange is a token range of reflexive particle around the verb
+	reflexiveMeetRange = 10
+
+	sentenceStruct = "s"
+)
+
+// tagsetAspectPos are tag positions of verb aspect in tagsets,
+// aspect is not searched in corpora with other tagsets
+var tagsetAspectPos = map[corp.SupportedTagset]int{
+	corp.TagsetCSCNC2020: tagKeyAspectPos,
+}
+
+// corpusFeatures describes corpus properties affecting created CQL
+type corpusFeatures struct {
+	ID      string
+	HasDict bool
+	Attrs   []string
+	Structs []string
+	Tagset  corp.SupportedTagset
+}
+
+func (cf corpusFeatures) hasAttrs(attrs ...string) bool {
+	for _, attr := range attrs {
+		if !slices.Contains(cf.Attrs, attr) {
+			return false
+		}
+	}
+	return true
+}
 
 // cqlToken describes a single token of the query
 type cqlToken struct {
@@ -98,4 +132,95 @@ func corpusEntryQuery(entry dictionary.Lemma) cqlQuery {
 		tokens[0].Aspect = util.Ternary(entry.PoS == PosVerb, specifier, "")
 	}
 	return cqlQuery{Tokens: tokens}
+}
+
+func escapeCQL(v string) string {
+	return strings.ReplaceAll(v, `"`, `\"`)
+}
+
+// tagPattern creates tag pattern of the token PoS values, gender of nouns
+// and aspect of verbs are added at their tag positions (aspect only
+// for tagsets with known aspect position, biaspectual verbs are not restricted)
+func tagPattern(corpus corpusFeatures, token cqlToken) string {
+	posPart := util.Ternary(len(token.Pos) > 1, "["+token.Pos+"]", token.Pos)
+	var value string
+	var position int
+	switch {
+	case token.Pos == PosNoun && token.Gender != "":
+		value = util.Ternary(token.Gender == tagGenderMasc, "[MI]", token.Gender)
+		position = tagKeyGenderPos
+	case token.Pos == PosVerb && (token.Aspect == AspectPerf || token.Aspect == AspectImp):
+		value = token.Aspect
+		position = tagsetAspectPos[corpus.Tagset]
+	}
+	if position == 0 {
+		return posPart + ".*"
+	}
+	return posPart + strings.Repeat(".", position-2) + value + ".*"
+}
+
+// tokenCQL creates query of a single token, sublemma is used if the corpus supports it
+func tokenCQL(corpus corpusFeatures, token cqlToken) string {
+	expr := make([]string, 0, 3)
+	if token.Word != "" {
+		expr = append(expr, fmt.Sprintf(`word=="%s"`, escapeCQL(token.Word)))
+	} else {
+		expr = append(expr, fmt.Sprintf(`lemma=="%s"`, escapeCQL(token.Lemma)))
+		if corpus.hasAttrs("sublemma") {
+			expr = append(expr, fmt.Sprintf(`sublemma=="%s"`, escapeCQL(token.Sublemma)))
+		}
+	}
+	if token.Pos != "" && corpus.hasAttrs("tag") {
+		expr = append(expr, fmt.Sprintf(`tag="%s"`, tagPattern(corpus, token)))
+	}
+	return "[" + strings.Join(expr, " & ") + "]"
+}
+
+// reflexiveCQL creates query of the reflexive verb, the particle may be anywhere
+// in the sentence, corpus attributes decide how the query looks like
+func reflexiveCQL(corpus corpusFeatures, verb cqlToken, particle string) string {
+	verbQuery := tokenCQL(corpus, verb)
+	if corpus.hasAttrs("verbform") {
+		return fmt.Sprintf(
+			`%s & verbform=".+_%[2]ss?|.+_%[2]ss?_.+"]`,
+			strings.TrimSuffix(verbQuery, "]"),
+			particle,
+		)
+	}
+
+	var particleQuery string
+	withSublemma := corpus.hasAttrs("sublemma")
+	parentAttr := util.Ternary(withSublemma, "p_sublemma", "p_lemma")
+	if corpus.hasAttrs("sword", "afun", parentAttr) {
+		particleQuery = fmt.Sprintf(
+			`[sword=="%s" & afun="Aux." & %s=="%s"]`,
+			particle,
+			parentAttr,
+			escapeCQL(util.Ternary(withSublemma, verb.Sublemma, verb.Lemma)),
+		)
+	} else {
+		particleQuery = fmt.Sprintf(`[word=="%s" & tag="P7.*"]`, particle)
+	}
+	query := fmt.Sprintf(
+		"(meet %s %s -%d %d)",
+		verbQuery,
+		particleQuery,
+		reflexiveMeetRange,
+		reflexiveMeetRange,
+	)
+	if slices.Contains(corpus.Structs, sentenceStruct) {
+		query += fmt.Sprintf(" within <%s/>", sentenceStruct)
+	}
+	return query
+}
+
+func queryCQL(corpus corpusFeatures, query cqlQuery) string {
+	if query.Reflexive != "" {
+		return reflexiveCQL(corpus, query.Tokens[0], query.Reflexive)
+	}
+	var ans strings.Builder
+	for _, token := range query.Tokens {
+		ans.WriteString(tokenCQL(corpus, token))
+	}
+	return ans.String()
 }

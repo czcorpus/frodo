@@ -20,7 +20,41 @@ import (
 	"frodo/dictionary"
 	"testing"
 
+	"github.com/czcorpus/mquery-common/corp"
 	"github.com/stretchr/testify/assert"
+)
+
+var (
+	basicCorpus = corpusFeatures{
+		ID:      "basic",
+		Attrs:   []string{"word", "lemma", "sublemma", "tag"},
+		Structs: []string{"doc", "s"},
+	}
+	syntaxCorpus = corpusFeatures{
+		ID:      "syntax",
+		Attrs:   []string{"word", "sword", "lemma", "sublemma", "tag", "afun", "p_lemma", "p_sublemma"},
+		Structs: []string{"doc", "s"},
+	}
+	syntaxLemmaCorpus = corpusFeatures{
+		ID:      "syntaxLemma",
+		Attrs:   []string{"word", "sword", "lemma", "tag", "afun", "p_lemma"},
+		Structs: []string{"doc", "s"},
+	}
+	lemmaCorpus = corpusFeatures{
+		ID:      "lemma",
+		Attrs:   []string{"word", "lemma", "tag"},
+		Structs: []string{"doc", "s"},
+	}
+	verbformCorpus = corpusFeatures{
+		ID:    "verbform",
+		Attrs: []string{"word", "lemma", "sublemma", "tag", "verbform"},
+	}
+	tagsetCorpus = corpusFeatures{
+		ID:      "tagset",
+		Attrs:   []string{"word", "lemma", "sublemma", "tag"},
+		Structs: []string{"doc", "s"},
+		Tagset:  corp.TagsetCSCNC2020,
+	}
 )
 
 // applyRule applies the rule to the base query of a single-word lex key
@@ -134,4 +168,69 @@ func TestCorpusEntryQueryVerb(t *testing.T) {
 		Sublemmas: []dictionary.Sublemma{{Value: "udělat"}},
 	})
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{{Lemma: "udělat", Sublemma: "udělat", Pos: "V", Aspect: "P"}}}, query)
+}
+
+func TestTagPatternAspect(t *testing.T) {
+	token := cqlToken{Lemma: "udělat", Sublemma: "udělat", Pos: "V", Aspect: "P"}
+	assert.Equal(t, `[lemma=="udělat" & sublemma=="udělat" & tag="V...........P.*"]`, tokenCQL(tagsetCorpus, token))
+	assert.Equal(t, `[lemma=="udělat" & sublemma=="udělat" & tag="V.*"]`, tokenCQL(basicCorpus, token))
+
+	token.Aspect = AspectBoth
+	assert.Equal(t, `[lemma=="udělat" & sublemma=="udělat" & tag="V.*"]`, tokenCQL(tagsetCorpus, token))
+
+	token = cqlToken{Lemma: "pes", Sublemma: "pes", Pos: "N", Gender: "Y"}
+	assert.Equal(t, `[lemma=="pes" & sublemma=="pes" & tag="N.[MI].*"]`, tokenCQL(tagsetCorpus, token))
+}
+
+func TestTokenCQL(t *testing.T) {
+	token := cqlToken{Lemma: "pes", Sublemma: "pes", Pos: "N", Gender: "Y"}
+	assert.Equal(t, `[lemma=="pes" & sublemma=="pes" & tag="N.[MI].*"]`, tokenCQL(basicCorpus, token))
+	assert.Equal(t, `[lemma=="pes" & tag="N.[MI].*"]`, tokenCQL(lemmaCorpus, token))
+
+	token = cqlToken{Lemma: "už", Sublemma: "už", Pos: "DT"}
+	assert.Equal(t, `[lemma=="už" & tag="[DT].*"]`, tokenCQL(lemmaCorpus, token))
+
+	token = cqlToken{Lemma: "fajn", Sublemma: "fajn", Pos: "AF", Word: "fajn"}
+	assert.Equal(t, `[word=="fajn" & tag="[AF].*"]`, tokenCQL(basicCorpus, token))
+
+	token = cqlToken{Lemma: `a"b`, Sublemma: `a"b`}
+	assert.Equal(t, `[lemma=="a\"b"]`, tokenCQL(corpusFeatures{Attrs: []string{"lemma"}}, token))
+}
+
+func TestQueryCQLSequence(t *testing.T) {
+	query := cqlQuery{Tokens: []cqlToken{
+		{Lemma: "po", Sublemma: "po"},
+		{Lemma: "anglicky", Sublemma: "anglicku"},
+	}}
+	assert.Equal(t, `[lemma=="po"][lemma=="anglicky"]`, queryCQL(lemmaCorpus, query))
+	assert.Equal(
+		t,
+		`[lemma=="po" & sublemma=="po"][lemma=="anglicky" & sublemma=="anglicku"]`,
+		queryCQL(basicCorpus, query),
+	)
+}
+
+func TestQueryCQLReflexive(t *testing.T) {
+	query := cqlQuery{Tokens: []cqlToken{{Lemma: "brousit", Sublemma: "brousit", Pos: "V"}}, Reflexive: "si"}
+	assert.Equal(
+		t,
+		`[lemma=="brousit" & sublemma=="brousit" & tag="V.*" & verbform=".+_sis?|.+_sis?_.+"]`,
+		queryCQL(verbformCorpus, query),
+	)
+	assert.Equal(
+		t,
+		`(meet [lemma=="brousit" & sublemma=="brousit" & tag="V.*"] `+
+			`[sword=="si" & afun="Aux." & p_sublemma=="brousit"] -10 10) within <s/>`,
+		queryCQL(syntaxCorpus, query),
+	)
+	assert.Equal(
+		t,
+		`(meet [lemma=="brousit" & tag="V.*"] [sword=="si" & afun="Aux." & p_lemma=="brousit"] -10 10) within <s/>`,
+		queryCQL(syntaxLemmaCorpus, query),
+	)
+	assert.Equal(
+		t,
+		`(meet [lemma=="brousit" & tag="V.*"] [word=="si" & tag="P7.*"] -10 10) within <s/>`,
+		queryCQL(lemmaCorpus, query),
+	)
 }
