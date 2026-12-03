@@ -22,7 +22,6 @@ import (
 	"fmt"
 
 	"github.com/czcorpus/cnc-gokit/collections"
-	"github.com/czcorpus/cnc-gokit/util"
 	"github.com/rs/zerolog/log"
 )
 
@@ -103,64 +102,46 @@ func SortVariants(ctx context.Context, env TransformEnv, variants []LexItem) ([]
 	return sortVariants(variants, env.VariantSource), nil
 }
 
+// ResolveGroups assigns groups to variants, variants with the same PoS (see groupPos),
+// gender and aspect belong to the same group regardless of their source and reflexive
+// particle (e.g. "čurák" and "čůrák", "bloknout" and "bloknout se"). Groups are numbered
+// by the order of their first variant. Corpus-only variants have their own group
+// (see corpusOnlyGroup), variants without lexicon source data are left without group (0).
 func ResolveGroups(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
-	groupIndex := make(map[string]int)
-	groupAssignments := make(map[int]string)
-	nextGroupID := 1
-
-	for i := range variants {
-		variant := &variants[i]
-		for _, id := range variant.Sources[env.VariantSource] {
-			groupId := util.Ternary(id.GroupID == "", string(env.VariantSource)+"-"+id.ID, id.GroupID)
-			if gid, ok := groupIndex[groupId]; ok {
-				variant.Group = gid
-				if current, exists := groupAssignments[gid]; exists && current != groupId {
-					for otherID, otherGroup := range groupAssignments {
-						if otherGroup == groupId {
-							groupAssignments[otherID] = current
-						}
-					}
-				}
-				continue
-			}
-			groupIndex[groupId] = nextGroupID
-			groupAssignments[nextGroupID] = groupId
-			variant.Group = nextGroupID
-			nextGroupID++
-		}
-
-		if variant.Group == 0 {
+	type groupKey struct{ pos, gender, aspect string }
+	groupIDs := make(map[groupKey]int)
+	for i, variant := range variants {
+		if !hasLexiconSource(variant) {
+			variants[i].Group = 0
 			continue
 		}
-
-		for j := range variants {
-			if i == j || variants[j].Group != 0 {
-				continue
-			}
-			for _, id := range variants[j].Sources[env.VariantSource] {
-				candidateGroupID := util.Ternary(id.GroupID == "", string(env.VariantSource)+"-"+id.ID, id.GroupID)
-				if groupAssignments[variant.Group] == candidateGroupID {
-					variants[j].Group = variant.Group
-					break
-				}
-			}
+		key := groupKey{groupPos(variant.Key.Pos), variant.Key.Gender, variant.Key.Aspect}
+		if _, ok := groupIDs[key]; !ok {
+			groupIDs[key] = len(groupIDs) + 1
 		}
+		variants[i].Group = groupIDs[key]
 	}
-
-	groupRemap := make(map[int]int)
-	newGroupID := 1
-	for i := range variants {
-		if variants[i].Group == 0 {
-			continue
-		}
-		if _, exists := groupRemap[variants[i].Group]; !exists {
-			groupRemap[variants[i].Group] = newGroupID
-			newGroupID++
-		}
-		variants[i].Group = groupRemap[variants[i].Group]
-	}
-
 	return variants, nil
+}
+
+// groupPos returns PoS used for grouping, DTIJCR parts (except C) are not distinguished,
+// as their items are merged (see DTIJCR__MergeItems) and resolved back (see DTIJCR__ResolvePos)
+func groupPos(pos string) string {
+	switch pos {
+	case PosDTIJCR, PosDTIJ, PosAdv, PosPart, PosInter, PosConj, PosPrep:
+		return PosDTIJCR
+	}
+	return pos
+}
+
+// hasLexiconSource tests whether the variant has data of any lexicon (non-corpus) source
+func hasLexiconSource(variant LexItem) bool {
+	for source, ids := range variant.Sources {
+		if source != SourceCorpus && len(ids) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func DTIJCR__MergeItems(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
