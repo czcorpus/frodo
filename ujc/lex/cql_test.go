@@ -257,7 +257,7 @@ func TestDictRestrict(t *testing.T) {
 }
 
 func TestCreateCQL(t *testing.T) {
-	actions := &Actions{}
+	actions := &Actions{cqlCorpusAliases: map[string]string{"basicCopy": "basic", "missingCopy": "missing"}}
 	query := cqlQuery{Tokens: []cqlToken{{Lemma: "Lurdy", Sublemma: "Lurdy", Pos: "N", Gender: "F"}}}
 	cql := actions.createCQL(
 		[]corpusFeatures{basicCorpus, lemmaCorpus},
@@ -265,7 +265,8 @@ func TestCreateCQL(t *testing.T) {
 		map[string]dictMatch{"basic": {Level: dictLevelPos, Entries: []dictionary.Lemma{{Lemma: "Lurdy", PoS: "N"}}}},
 	)
 	assert.Equal(t, map[string]string{
-		"basic": `[lemma=="Lurdy" & sublemma=="Lurdy" & tag="N.*"]`,
-		"lemma": `[lemma=="Lurdy" & tag="N.F.*"]`,
+		"basic":     `[lemma=="Lurdy" & sublemma=="Lurdy" & tag="N.*"]`,
+		"basicCopy": `[lemma=="Lurdy" & sublemma=="Lurdy" & tag="N.*"]`,
+		"lemma":     `[lemma=="Lurdy" & tag="N.F.*"]`,
 	}, cql)
 }

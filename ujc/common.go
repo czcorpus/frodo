@@ -30,6 +30,11 @@ type Conf struct {
 	// to create CQL queries for in lex dictionary search
 	CQLCorpora []string `json:"cqlCorpora"`
 
+	// CQLCorpusAliases maps corpora to corpora with the same CQL
+	// (e.g. a corpus without dictionary), the CQL of the target corpus
+	// is copied, so the target must be searched or listed in CQLCorpora
+	CQLCorpusAliases map[string]string `json:"cqlCorpusAliases"`
+
 	// CQLTagsets maps corpora to their tagsets, tag values depending
 	// on the tagset (e.g. verb aspect) are searched only in corpora
 	// with a known tagset, cs_cnc2020 is used for corpora not listed here

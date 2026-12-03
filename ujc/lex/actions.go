@@ -52,6 +52,9 @@ type Actions struct {
 	// frodo will try to provide CQL for these corpora
 	cqlCorpora []string
 
+	// cqlCorpusAliases maps corpora to corpora with the same CQL
+	cqlCorpusAliases map[string]string
+
 	// cqlTagsets maps corpora to their tagsets
 	cqlTagsets map[string]corp.SupportedTagset
 
@@ -107,14 +110,16 @@ func NewActions(
 	corpConf *corpus.CorporaSetup,
 	sourcePriority []Source,
 	cqlCorpora []string,
+	cqlCorpusAliases map[string]string,
 	cqlTagsets map[string]corp.SupportedTagset,
 ) *Actions {
 	return &Actions{
-		db:             db,
-		dictActions:    dictActions,
-		corpConf:       corpConf,
-		sourcePriority: sourcePriority,
-		cqlCorpora:     cqlCorpora,
-		cqlTagsets:     cqlTagsets,
+		db:               db,
+		dictActions:      dictActions,
+		corpConf:         corpConf,
+		sourcePriority:   sourcePriority,
+		cqlCorpora:       cqlCorpora,
+		cqlCorpusAliases: cqlCorpusAliases,
+		cqlTagsets:       cqlTagsets,
 	}
 }

@@ -281,12 +281,18 @@ func queryCQL(corpus corpusFeatures, query cqlQuery) string {
 }
 
 // createCQL creates CQL query for each of the corpora, the query is modified
-// by corpus CQL rules using the corpus dictionary match (if available)
+// by corpus CQL rules using the corpus dictionary match (if available),
+// corpus aliases get a copy of CQL of their target corpus
 func (actions *Actions) createCQL(corpora []corpusFeatures, query cqlQuery, dictMatches map[string]dictMatch) map[string]string {
-	result := make(map[string]string, len(corpora))
+	result := make(map[string]string, len(corpora)+len(actions.cqlCorpusAliases))
 	for _, corpus := range corpora {
 		env := CQLCorpusEnv{Corpus: corpus, Match: dictMatches[corpus.ID]}
 		result[corpus.ID] = queryCQL(corpus, ApplyCQLCorpusRules(env, query, cqlCorpusRules...))
+	}
+	for alias, target := range actions.cqlCorpusAliases {
+		if cql, ok := result[target]; ok {
+			result[alias] = cql
+		}
 	}
 	return result
 }
