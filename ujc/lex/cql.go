@@ -76,10 +76,15 @@ type cqlToken struct {
 	Word string `json:"word,omitempty"`
 }
 
+// restrictsAspect tests whether the aspect restricts the search,
+// biaspectual and unknown aspects match anything
+func restrictsAspect(aspect string) bool {
+	return aspect == AspectPerf || aspect == AspectImp
+}
+
 // hasSpecifier tests whether the token restricts gender or aspect
-// (biaspectual verbs are not restricted)
 func (t cqlToken) hasSpecifier() bool {
-	return t.Gender != "" || t.Aspect == AspectPerf || t.Aspect == AspectImp
+	return t.Gender != "" || restrictsAspect(t.Aspect)
 }
 
 // cqlQuery describes the whole query, Reflexive is set for reflexive verbs
@@ -170,7 +175,7 @@ func lexItemQuery(item LexItem, lemmatized LemmatizedTerm, trace *CQLTrace) cqlQ
 			tokens[i] = cqlToken{Lemma: fieldAt(lemmas, i, word), Sublemma: fieldAt(sublemmas, i, word)}
 		}
 	}
-	env := CQLEnv{Item: item, Lemmatized: lemmatized}
+	env := CQLEnv{Item: item}
 	query := cqlQuery{Tokens: tokens}
 	if trace == nil {
 		return ApplyCQLRules(env, query, nil, cqlRules...)
@@ -216,7 +221,7 @@ func tagPattern(corpus corpusFeatures, token cqlToken) string {
 	case token.Pos == PosNoun && token.Gender != "":
 		value = util.Ternary(token.Gender == tagGenderMasc, "[MI]", token.Gender)
 		position = tagKeyGenderPos
-	case token.Pos == PosVerb && (token.Aspect == AspectPerf || token.Aspect == AspectImp):
+	case token.Pos == PosVerb && restrictsAspect(token.Aspect):
 		value = token.Aspect
 		position = tagsetAspectPos[corpus.Tagset]
 	}
@@ -301,7 +306,8 @@ func (actions *Actions) createCQL(corpora []corpusFeatures, query cqlQuery, dict
 	corpusTraces := make(map[string]CQLCorpusTrace, len(corpora)+len(actions.cqlCorpusAliases))
 	for _, corpus := range corpora {
 		match, searched := dictMatches[corpus.ID]
-		corpusTrace := newCQLCorpusTrace(match, searched)
+		_, singleToken := dictQueryToken(query)
+		corpusTrace := newCQLCorpusTrace(match, searched && singleToken)
 		env := CQLCorpusEnv{Corpus: corpus, Match: match}
 		result[corpus.ID] = queryCQL(corpus, ApplyCQLCorpusRules(env, query, &corpusTrace.Rules, cqlCorpusRules...))
 		corpusTraces[corpus.ID] = corpusTrace

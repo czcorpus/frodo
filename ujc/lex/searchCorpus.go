@@ -570,7 +570,7 @@ func createTagKeyPattern(token cqlToken) string {
 		return ""
 	}
 	gender := util.Ternary(token.Gender == tagGenderMasc, "[MI]", token.Gender)
-	aspect := util.Ternary(token.Aspect == AspectPerf || token.Aspect == AspectImp, token.Aspect, "")
+	aspect := util.Ternary(restrictsAspect(token.Aspect), token.Aspect, "")
 	return fmt.Sprintf("^[%s].%s.........%s..", token.Pos, cmp.Or(gender, "."), cmp.Or(aspect, "."))
 }
 

@@ -38,8 +38,7 @@ var predicativeEndings = []string{"o", "e", "ě"}
 
 // CQLEnv holds data of the lex item the query is created for
 type CQLEnv struct {
-	Item       LexItem
-	Lemmatized LemmatizedTerm
+	Item LexItem
 }
 
 func (env CQLEnv) words() []string {
@@ -84,7 +83,7 @@ type CQLTrace struct {
 	// Query is the base query of the variant
 	Query cqlQuery `json:"query"`
 	// Rules are lex item rules which changed the query
-	Rules []CQLTraceStep `json:"rules"`
+	Rules []CQLTraceStep `json:"rules,omitempty"`
 	// Corpora describe how the query was adapted to each corpus
 	Corpora map[string]CQLCorpusTrace `json:"corpora"`
 }
@@ -98,7 +97,8 @@ type CQLTraceStep struct {
 // CQLCorpusTrace describes how the query was adapted to the corpus
 type CQLCorpusTrace struct {
 	// DictLevel is the level of restrictions the query was found with
-	// in the corpus dictionary (tags, pos, any, notFound or notSearched)
+	// in the corpus dictionary (tags, pos, any, notFound), notSearched is used
+	// for corpora without dictionary and queries of multiple tokens
 	DictLevel   string   `json:"dictLevel,omitempty"`
 	DictEntries []string `json:"dictEntries,omitempty"`
 	// RelaxationBlocked is set when relaxed restrictions found entries
