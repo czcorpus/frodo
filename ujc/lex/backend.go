@@ -431,6 +431,23 @@ func (lt *LemmatizedTerm) isMultiWord() bool {
 	return strings.Contains(lt.Term, " ")
 }
 
+// CorpusDictExists tests whether the corpus dictionary table exists
+func CorpusDictExists(ctx context.Context, db *sql.DB, corpname string) (bool, error) {
+	if err := ValidateCorpusName(corpname); err != nil {
+		return false, err
+	}
+	var count int
+	err := db.QueryRowContext(
+		ctx,
+		"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+		corpname+"_word",
+	).Scan(&count)
+	if err != nil {
+		return false, fmt.Errorf("failed to check corpus dictionary: %w", err)
+	}
+	return count > 0, nil
+}
+
 func LemmatizeTermWithCorpus(ctx context.Context, db *sql.DB, corpname, term string) ([]LemmatizedTerm, error) {
 	if err := ValidateCorpusName(corpname); err != nil {
 		return nil, err

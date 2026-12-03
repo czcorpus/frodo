@@ -18,12 +18,15 @@ package lex
 
 import (
 	"errors"
+	"frodo/corpus"
 	"frodo/db/mysql"
 	"frodo/dictionary"
 	dictActions "frodo/dictionary/actions"
 	"net/http"
+	"sync"
 
 	"github.com/czcorpus/cnc-gokit/uniresp"
+	"github.com/czcorpus/mquery-common/corp"
 	"github.com/gin-gonic/gin"
 )
 
@@ -33,14 +36,27 @@ type LexDictResponse struct {
 }
 
 type LexExtraData struct {
-	CorpusId string  `json:"corpusId"`
-	Variant  LexItem `json:"variant"`
+	CorpusId string            `json:"corpusId"`
+	Variant  LexItem           `json:"variant"`
+	CQL      map[string]string `json:"cql,omitempty"`
 }
 
 type Actions struct {
-	db             *mysql.Adapter
-	dictActions    *dictActions.Actions
+	db          *mysql.Adapter
+	dictActions *dictActions.Actions
+	corpConf    *corpus.CorporaSetup
+
+	// sourcePriority defines the order of lexicon sources to be used for variants
 	sourcePriority []Source
+
+	// frodo will try to provide CQL for these corpora
+	cqlCorpora []string
+
+	// cqlTagsets maps corpora to their tagsets
+	cqlTagsets map[string]corp.SupportedTagset
+
+	// corpusFeatures caches corpusFeatures by corpus ID
+	corpusFeatures sync.Map
 }
 
 // SearchWord godoc
@@ -85,10 +101,20 @@ func (actions *Actions) Sample(ctx *gin.Context) {
 	uniresp.WriteJSONResponse(ctx.Writer, words)
 }
 
-func NewActions(db *mysql.Adapter, dictActions *dictActions.Actions, sourcePriority []Source) *Actions {
+func NewActions(
+	db *mysql.Adapter,
+	dictActions *dictActions.Actions,
+	corpConf *corpus.CorporaSetup,
+	sourcePriority []Source,
+	cqlCorpora []string,
+	cqlTagsets map[string]corp.SupportedTagset,
+) *Actions {
 	return &Actions{
 		db:             db,
 		dictActions:    dictActions,
+		corpConf:       corpConf,
 		sourcePriority: sourcePriority,
+		cqlCorpora:     cqlCorpora,
+		cqlTagsets:     cqlTagsets,
 	}
 }

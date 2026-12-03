@@ -44,7 +44,7 @@ func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string)
 	}
 	if len(candidates) == 0 {
 		// term is not in lexicon, return just corpus entries
-		corpus, err := actions.loadCorpusRef(corpusId)
+		corpus, err := actions.loadCorpusRef(ctx, corpusId)
 		if err != nil {
 			return LexDictResponse{}, err
 		}
@@ -71,7 +71,7 @@ func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string)
 		return LexDictResponse{Matches: []dictionary.Lemma{}, Suggestions: suggestions}, nil
 	}
 
-	corpus, err := actions.loadCorpusRef(corpusId)
+	corpus, err := actions.loadCorpusRef(ctx, corpusId)
 	if err != nil {
 		return LexDictResponse{}, err
 	}
@@ -236,17 +236,29 @@ func (actions *Actions) matchCorpusEntries(
 		return nil, err
 	}
 
-	// the searched form belongs only to the variant the user searched for
-	searchedLemma := searchedLexTerm(usedCandidate.Term, searchTerm)
-
-	variants := make([]dictionary.Lemma, 0, len(lexItems))
+	// all items are searched in corpus dictionaries together,
+	// as their matches depend on each other (see searchDictMatches)
+	lemmatizedItems := make([]LemmatizedTerm, len(lexItems))
+	queries := make([]cqlQuery, len(lexItems))
 	for i, item := range lexItems {
 		lemmatized, err := actions.lemmatizeLexItem(ctx, corpus, item.Key.Lemma, lexLemmatized)
 		if err != nil {
 			return nil, err
 		}
+		lemmatizedItems[i] = lemmatized
+		queries[i] = lexItemQuery(item, lemmatized)
+	}
+	dictMatches, err := actions.searchCorporaDictMatches(ctx, corpus, queries)
+	if err != nil {
+		return nil, err
+	}
 
-		entry, err := actions.findCorpusEntry(ctx, corpus, item, lemmatized)
+	// the searched form belongs only to the variant the user searched for
+	searchedLemma := searchedLexTerm(usedCandidate.Term, searchTerm)
+
+	variants := make([]dictionary.Lemma, 0, len(lexItems))
+	for i, item := range lexItems {
+		entry, err := actions.findCorpusEntry(ctx, corpus, item, lemmatizedItems[i], dictMatches[corpus.ID][i])
 		if err != nil {
 			return nil, err
 		}
@@ -256,11 +268,12 @@ func (actions *Actions) matchCorpusEntries(
 		}
 		entry.ID = entryID(entry.ID, i)
 		if item.Key.Lemma == searchedLemma {
-			ensureSearchedForm(entry, searchTerm, lemmatized.Sublemma)
+			ensureSearchedForm(entry, searchTerm, lemmatizedItems[i].Sublemma)
 		}
 		entry.ExtraData = LexExtraData{
 			CorpusId: corpus.ID,
 			Variant:  item,
+			CQL:      actions.createCQL(corpus.CQLCorpora, queries[i], itemDictMatches(dictMatches, i)),
 		}
 		variants = append(variants, *entry)
 	}
@@ -316,7 +329,11 @@ func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus co
 			}
 
 			// add candidate as new variant
-			result = append(result, newCorpusOnlyVariant(corpus, candidate, len(result)))
+			variant, err := actions.newCorpusOnlyVariant(ctx, corpus, candidate, len(result))
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, variant)
 		}
 	}
 	return result, nil

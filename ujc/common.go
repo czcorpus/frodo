@@ -16,9 +16,22 @@
 
 package ujc
 
-import "frodo/ujc/lex"
+import (
+	"frodo/ujc/lex"
+
+	"github.com/czcorpus/mquery-common/corp"
+)
 
 type Conf struct {
 	BoundDict      string       `json:"boundDict"`
 	SourcePriority []lex.Source `json:"sourcePriority"`
+
+	// CQLCorpora are additional corpora (besides the searched one)
+	// to create CQL queries for in lex dictionary search
+	CQLCorpora []string `json:"cqlCorpora"`
+
+	// CQLTagsets maps corpora to their tagsets, tag values depending
+	// on the tagset (e.g. verb aspect) are searched only in corpora
+	// with a known tagset, cs_cnc2020 is used for corpora not listed here
+	CQLTagsets map[string]corp.SupportedTagset `json:"cqlTagsets"`
 }

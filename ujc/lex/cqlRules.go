@@ -19,6 +19,8 @@ package lex
 import (
 	"slices"
 	"strings"
+
+	"github.com/czcorpus/cnc-gokit/util"
 )
 
 const (
@@ -60,8 +62,31 @@ var cqlRules = []CQLRule{
 	Verb__Aspect,
 }
 
+// CQLCorpusEnv holds data of the corpus the query is created for,
+// Match is the query found in the corpus dictionary (if available)
+type CQLCorpusEnv struct {
+	Corpus corpusFeatures
+	Match  dictMatch
+}
+
+// CQLCorpusRule modifies the query for the corpus
+type CQLCorpusRule func(env CQLCorpusEnv, query cqlQuery) cqlQuery
+
+// rules applied to the query for each corpus, the order matters
+var cqlCorpusRules = []CQLCorpusRule{
+	Dict__Restrict,
+}
+
 // ApplyCQLRules applies rules to the query
 func ApplyCQLRules(env CQLEnv, query cqlQuery, rules ...CQLRule) cqlQuery {
+	for _, rule := range rules {
+		query = rule(env, query)
+	}
+	return query
+}
+
+// ApplyCQLCorpusRules applies rules to the query
+func ApplyCQLCorpusRules(env CQLCorpusEnv, query cqlQuery, rules ...CQLCorpusRule) cqlQuery {
 	for _, rule := range rules {
 		query = rule(env, query)
 	}
@@ -136,5 +161,33 @@ func Verb__Aspect(env CQLEnv, query cqlQuery) cqlQuery {
 	if len(query.Tokens) == 1 && env.Item.Key.Pos == PosVerb {
 		query.Tokens[0].Aspect = env.Item.Key.Aspect
 	}
+	return query
+}
+
+// Dict__Restrict restricts a single-token query to entries found in the corpus dictionary,
+// PoS values are narrowed to the found ones and restrictions removed to find
+// the entries are removed from the query too, the corpus lemma is used
+// (e.g. sublemma "děd" has lemma "děda")
+func Dict__Restrict(env CQLCorpusEnv, query cqlQuery) cqlQuery {
+	if len(query.Tokens) != 1 || len(env.Match.Entries) == 0 {
+		return query
+	}
+	token := query.Tokens[0]
+	switch env.Match.Level {
+	case dictLevelPos:
+		token.Gender, token.Aspect = "", ""
+	case dictLevelAny:
+		token.Pos, token.Gender, token.Aspect = "", "", ""
+	}
+	var pos string
+	for _, entry := range env.Match.Entries {
+		pos = mergePos(pos, entry.PoS)
+	}
+	// keep the PoS order of the original token
+	token.Pos = strings.Map(func(r rune) rune {
+		return util.Ternary(strings.ContainsRune(pos, r), r, -1)
+	}, token.Pos)
+	token.Lemma = env.Match.Entries[0].Lemma
+	query.Tokens = []cqlToken{token}
 	return query
 }

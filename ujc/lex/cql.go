@@ -17,13 +17,17 @@
 package lex
 
 import (
+	"cmp"
+	"context"
 	"fmt"
+	"frodo/corpus"
 	"frodo/dictionary"
 	"slices"
 	"strings"
 
 	"github.com/czcorpus/cnc-gokit/util"
 	"github.com/czcorpus/mquery-common/corp"
+	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -32,6 +36,9 @@ const (
 
 	sentenceStruct = "s"
 )
+
+// defaultTagset is used for corpora without configured tagset
+const defaultTagset = corp.TagsetCSCNC2020
 
 // tagsetAspectPos are tag positions of verb aspect in tagsets,
 // aspect is not searched in corpora with other tagsets
@@ -80,6 +87,54 @@ func (t cqlToken) hasSpecifier() bool {
 type cqlQuery struct {
 	Tokens    []cqlToken
 	Reflexive string
+}
+
+func (actions *Actions) loadCorpusFeatures(ctx context.Context, corpusId string) (corpusFeatures, error) {
+	if v, ok := actions.corpusFeatures.Load(corpusId); ok {
+		return v.(corpusFeatures), nil
+	}
+	regPath := actions.corpConf.GetFirstValidRegistry(corpusId, corpus.CorpusVariantPrimary.SubDir())
+	if regPath == "" {
+		return corpusFeatures{}, fmt.Errorf("registry of %s not found", corpusId)
+	}
+	reg, err := corpus.GetRegistry(regPath)
+	if err != nil {
+		return corpusFeatures{}, err
+	}
+	hasDict, err := CorpusDictExists(ctx, actions.db.DB(), corpusId)
+	if err != nil {
+		return corpusFeatures{}, err
+	}
+	features := corpusFeatures{ID: corpusId, HasDict: hasDict, Tagset: cmp.Or(actions.cqlTagsets[corpusId], defaultTagset)}
+	for _, attr := range reg.PosAttrs {
+		features.Attrs = append(features.Attrs, attr.Name)
+	}
+	for _, s := range reg.Structures {
+		features.Structs = append(features.Structs, s.Name)
+	}
+	actions.corpusFeatures.Store(corpusId, features)
+	return features, nil
+}
+
+// loadCQLCorpora loads features of the searched corpus and the configured
+// additional corpora, corpora which cannot be loaded are skipped
+func (actions *Actions) loadCQLCorpora(ctx context.Context, corpusId string) ([]corpusFeatures, error) {
+	result := make([]corpusFeatures, 0, len(actions.cqlCorpora)+1)
+	for _, id := range append([]string{corpusId}, actions.cqlCorpora...) {
+		if id == "" || slices.ContainsFunc(result, func(v corpusFeatures) bool { return v.ID == id }) {
+			continue
+		}
+		if err := ValidateCorpusName(id); err != nil {
+			return nil, err
+		}
+		features, err := actions.loadCorpusFeatures(ctx, id)
+		if err != nil {
+			log.Warn().Err(err).Str("corpusId", id).Msg("failed to load corpus features, skipping CQL")
+			continue
+		}
+		result = append(result, features)
+	}
+	return result, nil
 }
 
 // mergePos adds PoS values of `other` missing in `pos`
@@ -223,4 +278,15 @@ func queryCQL(corpus corpusFeatures, query cqlQuery) string {
 		ans.WriteString(tokenCQL(corpus, token))
 	}
 	return ans.String()
+}
+
+// createCQL creates CQL query for each of the corpora, the query is modified
+// by corpus CQL rules using the corpus dictionary match (if available)
+func (actions *Actions) createCQL(corpora []corpusFeatures, query cqlQuery, dictMatches map[string]dictMatch) map[string]string {
+	result := make(map[string]string, len(corpora))
+	for _, corpus := range corpora {
+		env := CQLCorpusEnv{Corpus: corpus, Match: dictMatches[corpus.ID]}
+		result[corpus.ID] = queryCQL(corpus, ApplyCQLCorpusRules(env, query, cqlCorpusRules...))
+	}
+	return result
 }

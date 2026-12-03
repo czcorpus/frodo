@@ -234,3 +234,38 @@ func TestQueryCQLReflexive(t *testing.T) {
 		queryCQL(lemmaCorpus, query),
 	)
 }
+
+func TestDictRestrict(t *testing.T) {
+	token := cqlToken{Lemma: "Lurdy", Sublemma: "Lurdy", Pos: "NAF", Gender: "F"}
+	entries := []dictionary.Lemma{{Lemma: "Lurdy", PoS: "N"}}
+	restrict := func(level dictLevel) cqlToken {
+		env := CQLCorpusEnv{Corpus: basicCorpus, Match: dictMatch{Level: level, Entries: entries}}
+		return Dict__Restrict(env, cqlQuery{Tokens: []cqlToken{token}}).Tokens[0]
+	}
+	assert.Equal(t, cqlToken{Lemma: "Lurdy", Sublemma: "Lurdy", Pos: "N", Gender: "F"}, restrict(dictLevelTags))
+	assert.Equal(t, cqlToken{Lemma: "Lurdy", Sublemma: "Lurdy", Pos: "N"}, restrict(dictLevelPos))
+	assert.Equal(t, cqlToken{Lemma: "Lurdy", Sublemma: "Lurdy"}, restrict(dictLevelAny))
+
+	// sublemma of a different corpus lemma
+	entries = []dictionary.Lemma{{Lemma: "děda", PoS: "N"}}
+	token = cqlToken{Lemma: "děd", Sublemma: "děd", Pos: "N", Gender: "M"}
+	assert.Equal(t, cqlToken{Lemma: "děda", Sublemma: "děd", Pos: "N", Gender: "M"}, restrict(dictLevelTags))
+
+	// not found, query is not changed
+	env := CQLCorpusEnv{Corpus: basicCorpus}
+	assert.Equal(t, cqlQuery{Tokens: []cqlToken{token}}, Dict__Restrict(env, cqlQuery{Tokens: []cqlToken{token}}))
+}
+
+func TestCreateCQL(t *testing.T) {
+	actions := &Actions{}
+	query := cqlQuery{Tokens: []cqlToken{{Lemma: "Lurdy", Sublemma: "Lurdy", Pos: "N", Gender: "F"}}}
+	cql := actions.createCQL(
+		[]corpusFeatures{basicCorpus, lemmaCorpus},
+		query,
+		map[string]dictMatch{"basic": {Level: dictLevelPos, Entries: []dictionary.Lemma{{Lemma: "Lurdy", PoS: "N"}}}},
+	)
+	assert.Equal(t, map[string]string{
+		"basic": `[lemma=="Lurdy" & sublemma=="Lurdy" & tag="N.*"]`,
+		"lemma": `[lemma=="Lurdy" & tag="N.F.*"]`,
+	}, cql)
+}
