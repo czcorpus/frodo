@@ -240,13 +240,14 @@ func (actions *Actions) matchCorpusEntries(
 	// as their matches depend on each other (see searchDictMatches)
 	lemmatizedItems := make([]LemmatizedTerm, len(lexItems))
 	queries := make([]cqlQuery, len(lexItems))
+	traces := make([]CQLTrace, len(lexItems))
 	for i, item := range lexItems {
 		lemmatized, err := actions.lemmatizeLexItem(ctx, corpus, item.Key.Lemma, lexLemmatized)
 		if err != nil {
 			return nil, err
 		}
 		lemmatizedItems[i] = lemmatized
-		queries[i] = lexItemQuery(item, lemmatized)
+		queries[i] = lexItemQuery(item, lemmatized, &traces[i])
 	}
 	dictMatches, err := actions.searchCorporaDictMatches(ctx, corpus, queries)
 	if err != nil {
@@ -273,7 +274,8 @@ func (actions *Actions) matchCorpusEntries(
 		entry.ExtraData = LexExtraData{
 			CorpusId: corpus.ID,
 			Variant:  item,
-			CQL:      actions.createCQL(corpus.CQLCorpora, queries[i], itemDictMatches(dictMatches, i)),
+			CQL:      actions.createCQL(corpus.CQLCorpora, queries[i], itemDictMatches(dictMatches, i), &traces[i]),
+			Trace:    &traces[i],
 		}
 		variants = append(variants, *entry)
 	}

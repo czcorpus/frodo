@@ -92,13 +92,14 @@ func TestVerbAspect(t *testing.T) {
 	query := lexItemQuery(
 		LexItem{Key: LexKey{Lemma: "modlit se", Pos: PosVerb, Aspect: AspectImp}},
 		LemmatizedTerm{Term: "modlit se", Lemma: "modlit se", Sublemma: "modlit se"},
+		nil,
 	)
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{{Lemma: "modlit", Sublemma: "modlit", Pos: "V", Aspect: "I"}}, Reflexive: "se"}, query)
 }
 
 func TestCQLRulesOrder(t *testing.T) {
 	pos := func(key LexKey) string {
-		return lexItemQuery(LexItem{Key: key}, LemmatizedTerm{}).Tokens[0].Pos
+		return lexItemQuery(LexItem{Key: key}, LemmatizedTerm{}, nil).Tokens[0].Pos
 	}
 	assert.Equal(t, "DTIJCRN", pos(LexKey{Lemma: "dusno", Pos: PosAdv}))
 	assert.Equal(t, "NAFD", pos(LexKey{Lemma: "bílo", Pos: PosNoun, Uninflected: UninflectedTrue}))
@@ -108,24 +109,28 @@ func TestLexItemQuery(t *testing.T) {
 	query := lexItemQuery(
 		LexItem{Key: LexKey{Lemma: "žena", Pos: PosNoun, Gender: GenderFem}},
 		LemmatizedTerm{},
+		nil,
 	)
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{{Lemma: "žena", Sublemma: "žena", Pos: "N", Gender: "F"}}}, query)
 
 	query = lexItemQuery(
 		LexItem{Key: LexKey{Lemma: "fajn", Pos: PosAdj, Uninflected: UninflectedTrue}},
 		LemmatizedTerm{},
+		nil,
 	)
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{{Lemma: "fajn", Sublemma: "fajn", Pos: "NAF", Word: "fajn"}}}, query)
 
 	query = lexItemQuery(
 		LexItem{Key: LexKey{Lemma: "smát se", Pos: PosVerb}},
 		LemmatizedTerm{Term: "smát se", Lemma: "smát se", Sublemma: "smát se"},
+		nil,
 	)
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{{Lemma: "smát", Sublemma: "smát", Pos: "V"}}, Reflexive: "se"}, query)
 
 	query = lexItemQuery(
 		LexItem{Key: LexKey{Lemma: "po anglicku", Pos: PosAdv}},
 		LemmatizedTerm{Term: "po anglicku", Lemma: "po anglicky", Sublemma: "po anglicku"},
+		nil,
 	)
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{
 		{Lemma: "po", Sublemma: "po"},
@@ -135,6 +140,7 @@ func TestLexItemQuery(t *testing.T) {
 	query = lexItemQuery(
 		LexItem{Key: LexKey{Lemma: "bossa nova", Pos: PosNoun, Uninflected: UninflectedTrue}},
 		LemmatizedTerm{Term: "bossa nova", Lemma: "bossa nova", Sublemma: "bossa nova"},
+		nil,
 	)
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{
 		{Lemma: "bossa", Sublemma: "bossa", Word: "bossa"},
@@ -143,7 +149,7 @@ func TestLexItemQuery(t *testing.T) {
 }
 
 func TestLexItemQueryMissingLemmatization(t *testing.T) {
-	query := lexItemQuery(LexItem{Key: LexKey{Lemma: "do čista", Pos: PosAdv}}, LemmatizedTerm{})
+	query := lexItemQuery(LexItem{Key: LexKey{Lemma: "do čista", Pos: PosAdv}}, LemmatizedTerm{}, nil)
 	assert.Equal(t, cqlQuery{Tokens: []cqlToken{
 		{Lemma: "do", Sublemma: "do"},
 		{Lemma: "čista", Sublemma: "čista"},
@@ -263,10 +269,55 @@ func TestCreateCQL(t *testing.T) {
 		[]corpusFeatures{basicCorpus, lemmaCorpus},
 		query,
 		map[string]dictMatch{"basic": {Level: dictLevelPos, Entries: []dictionary.Lemma{{Lemma: "Lurdy", PoS: "N"}}}},
+		nil,
 	)
 	assert.Equal(t, map[string]string{
 		"basic":     `[lemma=="Lurdy" & sublemma=="Lurdy" & tag="N.*"]`,
 		"basicCopy": `[lemma=="Lurdy" & sublemma=="Lurdy" & tag="N.*"]`,
 		"lemma":     `[lemma=="Lurdy" & tag="N.F.*"]`,
 	}, cql)
+}
+
+func TestLexItemQueryTrace(t *testing.T) {
+	var trace CQLTrace
+	query := lexItemQuery(
+		LexItem{Key: LexKey{Lemma: "kupé", Pos: PosNoun, Gender: GenderNeut, Uninflected: UninflectedTrue}},
+		LemmatizedTerm{},
+		&trace,
+	)
+	assert.Equal(t, cqlQuery{Tokens: []cqlToken{{Lemma: "kupé", Sublemma: "kupé", Pos: "N"}}}, trace.Query)
+	assert.Equal(t, []CQLTraceStep{
+		{Rule: "NA__Uninflected", Query: cqlQuery{Tokens: []cqlToken{{Lemma: "kupé", Sublemma: "kupé", Pos: "NAF"}}}},
+		{Rule: "Uninflected__SearchByForm", Query: cqlQuery{Tokens: []cqlToken{{Lemma: "kupé", Sublemma: "kupé", Pos: "NAF", Word: "kupé"}}}},
+		{Rule: "Noun__Gender", Query: cqlQuery{Tokens: []cqlToken{{Lemma: "kupé", Sublemma: "kupé", Pos: "NAF", Word: "kupé", Gender: "N"}}}},
+	}, trace.Rules)
+	assert.Equal(t, trace.Rules[2].Query, query)
+}
+
+func TestCreateCQLTrace(t *testing.T) {
+	actions := &Actions{cqlCorpusAliases: map[string]string{"basicCopy": "basic"}}
+	query := cqlQuery{Tokens: []cqlToken{{Lemma: "čůrák", Sublemma: "čůrák", Pos: "N", Gender: "I"}}}
+	trace := CQLTrace{Query: query.clone()}
+	actions.createCQL(
+		[]corpusFeatures{basicCorpus, lemmaCorpus, tagsetCorpus},
+		query,
+		map[string]dictMatch{
+			"basic": {Level: dictLevelPos, Entries: []dictionary.Lemma{{Lemma: "čurák", PoS: "N", TagKey: "N-M------------"}}},
+			"lemma": {Blocked: true},
+		},
+		&trace,
+	)
+	assert.Equal(t, map[string]CQLCorpusTrace{
+		"basic": {
+			DictLevel:   "pos",
+			DictEntries: []string{"čurák/N/N-M------------"},
+			Rules: []CQLTraceStep{{
+				Rule:  "Dict__Restrict",
+				Query: cqlQuery{Tokens: []cqlToken{{Lemma: "čurák", Sublemma: "čůrák", Pos: "N"}}},
+			}},
+		},
+		"lemma":     {DictLevel: "notFound", DictEntries: []string{}, RelaxationBlocked: true},
+		"tagset":    {DictLevel: "notSearched"},
+		"basicCopy": {AliasOf: "basic"},
+	}, trace.Corpora)
 }

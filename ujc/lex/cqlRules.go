@@ -17,6 +17,8 @@
 package lex
 
 import (
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -77,18 +79,77 @@ var cqlCorpusRules = []CQLCorpusRule{
 	Dict__Restrict,
 }
 
-// ApplyCQLRules applies rules to the query
-func ApplyCQLRules(env CQLEnv, query cqlQuery, rules ...CQLRule) cqlQuery {
+// CQLTrace describes how CQL queries of a variant were created
+type CQLTrace struct {
+	// Query is the base query of the variant
+	Query cqlQuery `json:"query"`
+	// Rules are lex item rules which changed the query
+	Rules []CQLTraceStep `json:"rules"`
+	// Corpora describe how the query was adapted to each corpus
+	Corpora map[string]CQLCorpusTrace `json:"corpora"`
+}
+
+// CQLTraceStep is a query changed by the rule
+type CQLTraceStep struct {
+	Rule  string   `json:"rule"`
+	Query cqlQuery `json:"query"`
+}
+
+// CQLCorpusTrace describes how the query was adapted to the corpus
+type CQLCorpusTrace struct {
+	// DictLevel is the level of restrictions the query was found with
+	// in the corpus dictionary (tags, pos, any, notFound or notSearched)
+	DictLevel   string   `json:"dictLevel,omitempty"`
+	DictEntries []string `json:"dictEntries,omitempty"`
+	// RelaxationBlocked is set when relaxed restrictions found entries
+	// found strictly by other variants
+	RelaxationBlocked bool `json:"relaxationBlocked,omitempty"`
+	// Rules are corpus rules which changed the query
+	Rules []CQLTraceStep `json:"rules,omitempty"`
+	// AliasOf is set for corpora with copied CQL of the corpus
+	AliasOf string `json:"aliasOf,omitempty"`
+}
+
+func newCQLCorpusTrace(match dictMatch, searched bool) CQLCorpusTrace {
+	if !searched {
+		return CQLCorpusTrace{DictLevel: "notSearched"}
+	}
+	entries := make([]string, len(match.Entries))
+	for i, entry := range match.Entries {
+		entries[i] = dictEntryKey(entry)
+	}
+	return CQLCorpusTrace{DictLevel: match.Level.String(), DictEntries: entries, RelaxationBlocked: match.Blocked}
+}
+
+func cqlRuleName(rule any) string {
+	name := runtime.FuncForPC(reflect.ValueOf(rule).Pointer()).Name()
+	return name[strings.LastIndex(name, ".")+1:]
+}
+
+// recordCQLStep records the query if the rule changed it, nil steps record nothing
+func recordCQLStep(steps *[]CQLTraceStep, rule any, before, after cqlQuery) {
+	if steps == nil || reflect.DeepEqual(before, after) {
+		return
+	}
+	*steps = append(*steps, CQLTraceStep{Rule: cqlRuleName(rule), Query: after.clone()})
+}
+
+// ApplyCQLRules applies rules to the query, changes are recorded to steps (if not nil)
+func ApplyCQLRules(env CQLEnv, query cqlQuery, steps *[]CQLTraceStep, rules ...CQLRule) cqlQuery {
 	for _, rule := range rules {
+		before := query.clone()
 		query = rule(env, query)
+		recordCQLStep(steps, rule, before, query)
 	}
 	return query
 }
 
-// ApplyCQLCorpusRules applies rules to the query
-func ApplyCQLCorpusRules(env CQLCorpusEnv, query cqlQuery, rules ...CQLCorpusRule) cqlQuery {
+// ApplyCQLCorpusRules applies rules to the query, changes are recorded to steps (if not nil)
+func ApplyCQLCorpusRules(env CQLCorpusEnv, query cqlQuery, steps *[]CQLTraceStep, rules ...CQLCorpusRule) cqlQuery {
 	for _, rule := range rules {
+		before := query.clone()
 		query = rule(env, query)
+		recordCQLStep(steps, rule, before, query)
 	}
 	return query
 }

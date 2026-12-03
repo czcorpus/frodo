@@ -66,14 +66,14 @@ func (cf corpusFeatures) hasAttrs(attrs ...string) bool {
 
 // cqlToken describes a single token of the query
 type cqlToken struct {
-	Lemma    string
-	Sublemma string
+	Lemma    string `json:"lemma,omitempty"`
+	Sublemma string `json:"sublemma,omitempty"`
 	// Pos contains all PoS values the token can have (e.g. "DT")
-	Pos    string
-	Gender string
-	Aspect string
+	Pos    string `json:"pos,omitempty"`
+	Gender string `json:"gender,omitempty"`
+	Aspect string `json:"aspect,omitempty"`
 	// Word is set for uninflected words, they are searched by form
-	Word string
+	Word string `json:"word,omitempty"`
 }
 
 // hasSpecifier tests whether the token restricts gender or aspect
@@ -85,8 +85,14 @@ func (t cqlToken) hasSpecifier() bool {
 // cqlQuery describes the whole query, Reflexive is set for reflexive verbs
 // with a single token of the verb
 type cqlQuery struct {
-	Tokens    []cqlToken
-	Reflexive string
+	Tokens    []cqlToken `json:"tokens"`
+	Reflexive string     `json:"reflexive,omitempty"`
+}
+
+// clone copies the query, rules may modify tokens of the original query
+func (q cqlQuery) clone() cqlQuery {
+	q.Tokens = slices.Clone(q.Tokens)
+	return q
 }
 
 func (actions *Actions) loadCorpusFeatures(ctx context.Context, corpusId string) (corpusFeatures, error) {
@@ -148,8 +154,9 @@ func mergePos(pos, other string) string {
 }
 
 // lexItemQuery creates query description of the lex item, base tokens
-// are modified by CQL rules, multi-word items use the lemmatized term
-func lexItemQuery(item LexItem, lemmatized LemmatizedTerm) cqlQuery {
+// are modified by CQL rules, multi-word items use the lemmatized term,
+// the base query and applied rules are recorded to the trace (if not nil)
+func lexItemQuery(item LexItem, lemmatized LemmatizedTerm, trace *CQLTrace) cqlQuery {
 	words := strings.Fields(item.Key.Lemma)
 	var tokens []cqlToken
 	if len(words) == 1 {
@@ -164,7 +171,12 @@ func lexItemQuery(item LexItem, lemmatized LemmatizedTerm) cqlQuery {
 		}
 	}
 	env := CQLEnv{Item: item, Lemmatized: lemmatized}
-	return ApplyCQLRules(env, cqlQuery{Tokens: tokens}, cqlRules...)
+	query := cqlQuery{Tokens: tokens}
+	if trace == nil {
+		return ApplyCQLRules(env, query, nil, cqlRules...)
+	}
+	trace.Query = query.clone()
+	return ApplyCQLRules(env, query, &trace.Rules, cqlRules...)
 }
 
 // corpusEntryQuery creates query description of the corpus entry
@@ -282,17 +294,26 @@ func queryCQL(corpus corpusFeatures, query cqlQuery) string {
 
 // createCQL creates CQL query for each of the corpora, the query is modified
 // by corpus CQL rules using the corpus dictionary match (if available),
-// corpus aliases get a copy of CQL of their target corpus
-func (actions *Actions) createCQL(corpora []corpusFeatures, query cqlQuery, dictMatches map[string]dictMatch) map[string]string {
+// corpus aliases get a copy of CQL of their target corpus,
+// corpora are recorded to the trace (if not nil)
+func (actions *Actions) createCQL(corpora []corpusFeatures, query cqlQuery, dictMatches map[string]dictMatch, trace *CQLTrace) map[string]string {
 	result := make(map[string]string, len(corpora)+len(actions.cqlCorpusAliases))
+	corpusTraces := make(map[string]CQLCorpusTrace, len(corpora)+len(actions.cqlCorpusAliases))
 	for _, corpus := range corpora {
-		env := CQLCorpusEnv{Corpus: corpus, Match: dictMatches[corpus.ID]}
-		result[corpus.ID] = queryCQL(corpus, ApplyCQLCorpusRules(env, query, cqlCorpusRules...))
+		match, searched := dictMatches[corpus.ID]
+		corpusTrace := newCQLCorpusTrace(match, searched)
+		env := CQLCorpusEnv{Corpus: corpus, Match: match}
+		result[corpus.ID] = queryCQL(corpus, ApplyCQLCorpusRules(env, query, &corpusTrace.Rules, cqlCorpusRules...))
+		corpusTraces[corpus.ID] = corpusTrace
 	}
 	for alias, target := range actions.cqlCorpusAliases {
 		if cql, ok := result[target]; ok {
 			result[alias] = cql
+			corpusTraces[alias] = CQLCorpusTrace{AliasOf: target}
 		}
+	}
+	if trace != nil {
+		trace.Corpora = corpusTraces
 	}
 	return result
 }

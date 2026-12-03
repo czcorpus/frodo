@@ -39,6 +39,19 @@ type LexExtraData struct {
 	CorpusId string            `json:"corpusId"`
 	Variant  LexItem           `json:"variant"`
 	CQL      map[string]string `json:"cql,omitempty"`
+
+	// Trace describes how CQL was created, it is returned on request only
+	Trace *CQLTrace `json:"trace,omitempty"`
+}
+
+// removeCQLTraces removes traces of CQL creation from extra data of the matches
+func removeCQLTraces(matches []dictionary.Lemma) {
+	for i := range matches {
+		if extra, ok := matches[i].ExtraData.(LexExtraData); ok {
+			extra.Trace = nil
+			matches[i].ExtraData = extra
+		}
+	}
 }
 
 type Actions struct {
@@ -72,6 +85,7 @@ type Actions struct {
 // @Produce      json
 // @Param        corpusId path string true "Used corpus"
 // @Param        term path string true "Searched term"
+// @Param        trace query string false "Set to 1 to describe how CQL of each match was created (extraData.trace)"
 // @Success      200 {object} LexDictResponse{matches=[]dictionary.Lemma{extraData=LexExtraData}}
 // @Failure      400 {object} uniresp.ActionError
 // @Failure      500 {object} uniresp.ActionError
@@ -85,6 +99,9 @@ func (actions *Actions) SearchWord(ctx *gin.Context) {
 	if err != nil {
 		uniresp.RespondWithErrorJSON(ctx, err, http.StatusInternalServerError)
 		return
+	}
+	if ctx.Query("trace") != "1" {
+		removeCQLTraces(resp.Matches)
 	}
 	uniresp.WriteJSONResponse(ctx.Writer, resp)
 }

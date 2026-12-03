@@ -231,11 +231,26 @@ const (
 	dictLevelAny
 )
 
+func (l dictLevel) String() string {
+	switch l {
+	case dictLevelTags:
+		return "tags"
+	case dictLevelPos:
+		return "pos"
+	case dictLevelAny:
+		return "any"
+	default:
+		return "notFound"
+	}
+}
+
 // dictMatch contains corpus dictionary entries of a single-token query
-// found with the given level of restrictions
+// found with the given level of restrictions, Blocked is set when relaxed
+// restrictions found entries found strictly by other queries
 type dictMatch struct {
 	Level   dictLevel
 	Entries []dictionary.Lemma
+	Blocked bool
 }
 
 // dictQueryToken returns the token of a single-token query
@@ -327,6 +342,7 @@ func findDictMatches(queries []cqlQuery, search dictSearch) ([]dictMatch, error)
 				_, ok := strictEntries[dictEntryKey(entry)]
 				return ok
 			}) {
+				matches[i].Blocked = true
 				break
 			}
 			matches[i] = dictMatch{Level: level, Entries: entries}
@@ -457,7 +473,8 @@ func (actions *Actions) newCorpusOnlyVariant(ctx context.Context, corpus corpusR
 	if err != nil {
 		return dictionary.Lemma{}, err
 	}
-	cql := actions.createCQL(corpus.CQLCorpora, query, itemDictMatches(dictMatches, 0))
+	trace := &CQLTrace{Query: query.clone()}
+	cql := actions.createCQL(corpus.CQLCorpora, query, itemDictMatches(dictMatches, 0), trace)
 	entry.ID = entryID(entryOriginCorpus, idx)
 	key := corpusLexKey(entry.Sublemmas[0].Value, entry)
 	entry.ExtraData = LexExtraData{
@@ -469,7 +486,8 @@ func (actions *Actions) newCorpusOnlyVariant(ctx context.Context, corpus corpusR
 			Sources:       map[Source][]LexID{SourceCorpus: {{Key: key}}},
 			Group:         corpusOnlyGroup,
 		},
-		CQL: cql,
+		CQL:   cql,
+		Trace: trace,
 	}
 	return entry, nil
 }

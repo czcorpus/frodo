@@ -170,7 +170,7 @@ func TestFindDictMatchesStrictSibling(t *testing.T) {
 		fakeDictSearch(lurdyI),
 	)
 	assert.NoError(t, err)
-	assert.Equal(t, []dictMatch{{}, {Level: dictLevelTags, Entries: []dictionary.Lemma{lurdyI}}}, matches)
+	assert.Equal(t, []dictMatch{{Blocked: true}, {Level: dictLevelTags, Entries: []dictionary.Lemma{lurdyI}}}, matches)
 }
 
 func TestFindDictMatchesSharedRelaxed(t *testing.T) {
