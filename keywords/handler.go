@@ -75,6 +75,19 @@ type ActionHandler struct {
 	datasets corpus.MonitoringDatasets
 }
 
+// ProcessKWOFWeek godoc
+// @Summary      Start a job computing keywords of the week
+// @Description  Computes keywords of the focus period (by default the last 7 days with
+// @Description  available data) against the reference period of 30 days preceding it.
+// @Produce      json
+// @Param        datasetId path string true "Monitoring dataset ID"
+// @Param        daysBack query int false "Shift the focus period this many days back" default(0)
+// @Param        focusDays query int false "Length of the focus period in days" default(7)
+// @Success      200 {object} KeywordsBuildJob
+// @Failure      400 {object} uniresp.ActionError
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /keywordsOfTheWeek/{datasetId} [post]
 func (handler *ActionHandler) ProcessKWOFWeek(ctx *gin.Context) {
 	dataset := handler.datasets.GetByID(ctx.Param("datasetId"))
 	if dataset.IsZero() {
@@ -120,6 +133,18 @@ func (handler *ActionHandler) ProcessKWOFWeek(ctx *gin.Context) {
 
 }
 
+// Process godoc
+// @Summary      Start a job computing keywords of a custom period
+// @Description  Computes keywords of explicitly specified focus verticals against
+// @Description  explicitly specified reference verticals.
+// @Accept       json
+// @Produce      json
+// @Param        datasetId path string true "Dataset ID"
+// @Param        request body KeywordsBuildArgs true "Keywords build arguments"
+// @Success      200 {object} KeywordsBuildJob
+// @Failure      400 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /keywordsOfPeriod/{datasetId} [post]
 func (handler *ActionHandler) Process(ctx *gin.Context) {
 	datasetID := ctx.Param("datasetId")
 	var args KeywordsBuildArgs
@@ -137,6 +162,15 @@ func (handler *ActionHandler) Process(ctx *gin.Context) {
 
 }
 
+// GetKWOFWeek godoc
+// @Summary      Get stored keywords of the week
+// @Produce      json
+// @Param        datasetId path string true "Monitoring dataset ID"
+// @Param        maxItems query int false "Maximum number of returned keywords" default(15)
+// @Success      200 {array} Keyword
+// @Failure      400 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /keywordsOfTheWeek/{datasetId} [get]
 func (handler *ActionHandler) GetKWOFWeek(ctx *gin.Context) {
 	datasetID := ctx.Param("datasetId")
 	maxItems, ok := unireq.GetURLIntArgOrFail(ctx, "maxItems", 15)

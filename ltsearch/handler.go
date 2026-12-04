@@ -42,8 +42,20 @@ type Actions struct {
 	registryDir string
 }
 
-// Query provides the core "live tokens" functionality for filtering
-// token attribute values based on their subset selection.
+// Query godoc
+// @Summary      Get available token attribute values for a given selection
+// @Description  Provides the core "live tokens" functionality for filtering
+// @Description  token attribute values based on their subset selection.
+// @Description  Multiple values of a single attribute are treated as disjunction.
+// @Accept       json
+// @Produce      json
+// @Param        corpusId path string true "Used corpus"
+// @Param        request body inputArgs true "Selected attribute and UD feature values"
+// @Success      200 {object} livetokens.AvailableValues
+// @Failure      400 {object} uniresp.ActionError
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /liveTokens/{corpusId}/query [post]
 func (a *Actions) Query(ctx *gin.Context) {
 	corpusID := ctx.Param("corpusId")
 	var inputFilter inputArgs
@@ -117,9 +129,17 @@ type confResp struct {
 	Error error               `json:"error,omitempty"`
 }
 
-// Conf returns a configuration for corpus' live tokens.
-// It can be used to test whether the functionality is available
-// for a specific corpus.
+// Conf godoc
+// @Summary      Get live tokens configuration of a corpus
+// @Description  Returns a configuration for corpus' live tokens.
+// @Description  It can be used to test whether the functionality is available
+// @Description  for a specific corpus.
+// @Produce      json
+// @Param        corpusId path string true "Used corpus"
+// @Success      200 {object} confResp
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /liveTokens/{corpusId}/conf [get]
 func (a *Actions) Conf(ctx *gin.Context) {
 	corpusID := ctx.Param("corpusId")
 	conf, err := a.laConfCache.Get(corpusID)
@@ -138,6 +158,23 @@ func (a *Actions) Conf(ctx *gin.Context) {
 	uniresp.RespondWithErrorJSON(ctx, errors.New("live tokens not available"), http.StatusNotFound)
 }
 
+// AutoConf godoc
+// @Summary      Create live tokens configuration of a corpus
+// @Description  Creates the live tokens configuration (and updates the corpus registry)
+// @Description  either from a predefined profile or from an explicit list of attributes.
+// @Description  An existing configuration is overwritten only with `overwrite=1`.
+// @Produce      json
+// @Param        corpusId path string true "Used corpus"
+// @Param        profile query string false "Predefined profile ID (takes precedence over attrs)"
+// @Param        attrs query string false "Comma-separated list of positional attributes (required if profile is not set)"
+// @Param        udFeatsAttr query string false "Attribute containing UD features"
+// @Param        overwrite query int false "Overwrite existing configuration" default(0)
+// @Success      200 {object} livetokens.AttrList
+// @Failure      400 {object} uniresp.ActionError
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      409 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /liveTokens/{corpusId}/autoconf [post]
 func (a *Actions) AutoConf(ctx *gin.Context) {
 	corpusID := ctx.Param("corpusId")
 	conf, err := a.laConfCache.Get(corpusID)
@@ -213,8 +250,17 @@ type acwpResponse struct {
 	Error error  `json:"error,omitempty"`
 }
 
-// AutoConfWithProfile updates all matching corpora (typically all the language versions
-// of some InterCorp version).
+// AutoConfWithProfile godoc
+// @Summary      Create live tokens configuration for all corpora matching a profile
+// @Description  Updates all corpora whose registry name starts with `{profileId}_`
+// @Description  (typically all the language versions of some InterCorp version).
+// @Description  Per-corpus failures are reported in the respective items.
+// @Produce      json
+// @Param        profileId path string true "Predefined profile ID"
+// @Success      200 {object} acwpResponse
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /liveTokens/autoconf/{profileId} [post]
 func (a *Actions) AutoConfWithProfile(ctx *gin.Context) {
 	profileID := ctx.Param("profileId")
 	pConf, ok := profiles[profileID]

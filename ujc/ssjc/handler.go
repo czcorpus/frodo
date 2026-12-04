@@ -58,6 +58,16 @@ func (actions *Handler) findCorpusLemma(ctx context.Context, lemma, pos string) 
 	return dictionary.Lemma{}, nil
 }
 
+// SearchSSJC godoc
+// @Summary      Search a term in the SSJC (Slovník spisovného jazyka českého) dictionary
+// @Description  Searches the headword in the SSJC dictionary and attaches matching corpus
+// @Description  lemma data (from the bound dictionary) to the entry and to all its child entries.
+// @Produce      json
+// @Param        term path string true "Searched headword"
+// @Success      200 {object} HeadWordEntry
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /dictionary/SSJC/search/{term} [get]
 func (actions *Handler) SearchSSJC(ctx *gin.Context) {
 	ans, err := SearchTerm(ctx, actions.db.DB(), TablePrefixSSJC, ctx.Param("term"))
 	if err != nil {
@@ -87,6 +97,16 @@ func (actions *Handler) SearchSSJC(ctx *gin.Context) {
 	uniresp.WriteJSONResponse(ctx.Writer, ans)
 }
 
+// SearchSJC godoc
+// @Summary      Search a term in the SJC (Slovník jazyka českého) dictionary
+// @Description  Searches the headword in the SJC dictionary and attaches matching corpus
+// @Description  lemma data (from the bound dictionary) to the entry and to all its child entries.
+// @Produce      json
+// @Param        term path string true "Searched headword"
+// @Success      200 {object} HeadWordEntry
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      500 {object} uniresp.ActionError
+// @Router       /dictionary/SJC/search/{term} [get]
 func (actions *Handler) SearchSJC(ctx *gin.Context) {
 	ans, err := SearchTerm(ctx, actions.db.DB(), TablePrefixSJC, ctx.Param("term"))
 	if err != nil {

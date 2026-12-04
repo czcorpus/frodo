@@ -64,17 +64,27 @@ func morphologySort(item1 LexKey, item2 LexKey) bool {
 	return orderIndex1 < orderIndex2
 }
 
-// sortVariants sorts variants by PoS, group order in the source, lemma and homonym number
-func sortVariants(data []LexItem, sortBySource Source) []LexItem {
-	sort.Slice(data, func(i, j int) bool {
+// variantSourceID returns the first item of the variant's own source,
+// an empty item is returned if the source data are missing
+func variantSourceID(item LexItem) LexID {
+	if ids := item.Sources[item.VariantSource]; len(ids) > 0 {
+		return ids[0]
+	}
+	return LexID{}
+}
+
+// sortVariants sorts variants by PoS, group order in their variant source, lemma and homonym number
+func sortVariants(data []LexItem) []LexItem {
+	sort.SliceStable(data, func(i, j int) bool {
 		if data[i].Key.Pos != data[j].Key.Pos {
 			return posSort(data[i].Key, data[j].Key)
 		}
-		if data[i].Sources[sortBySource][0].GroupOrder != data[j].Sources[sortBySource][0].GroupOrder {
-			return data[i].Sources[sortBySource][0].GroupOrder < data[j].Sources[sortBySource][0].GroupOrder
+		id1, id2 := variantSourceID(data[i]), variantSourceID(data[j])
+		if id1.GroupOrder != id2.GroupOrder {
+			return id1.GroupOrder < id2.GroupOrder
 		}
 		if data[i].Key.Lemma == data[j].Key.Lemma {
-			return data[i].Sources[sortBySource][0].Homonym < data[j].Sources[sortBySource][0].Homonym
+			return id1.Homonym < id2.Homonym
 		}
 		return data[i].Key.Lemma < data[j].Key.Lemma
 	})

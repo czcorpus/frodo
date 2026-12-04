@@ -54,18 +54,24 @@ const (
 	tagGenderMasc = "Y"
 )
 
-// corpusRef identifies the searched corpus, dataset size is loaded once per request
+// corpusRef identifies the searched corpus, dataset size is loaded once per request,
+// CQLCorpora are corpora (including the searched one) to create CQL queries for
 type corpusRef struct {
 	ID          string
 	DatasetSize int
+	CQLCorpora  []corpusFeatures
 }
 
-func (actions *Actions) loadCorpusRef(corpusId string) (corpusRef, error) {
+func (actions *Actions) loadCorpusRef(ctx context.Context, corpusId string) (corpusRef, error) {
 	datasetSize, err := actions.dictActions.GetDatasetSize(corpusId)
 	if err != nil {
 		return corpusRef{}, err
 	}
-	return corpusRef{ID: corpusId, DatasetSize: int(datasetSize)}, nil
+	corpora, err := actions.loadCQLCorpora(ctx, corpusId)
+	if err != nil {
+		return corpusRef{}, err
+	}
+	return corpusRef{ID: corpusId, DatasetSize: int(datasetSize), CQLCorpora: corpora}, nil
 }
 
 func entryID(origin string, idx int) string {
@@ -164,57 +170,224 @@ func mergeTagKeyVariants(entries []dictionary.Lemma) []dictionary.Lemma {
 	return result
 }
 
-// searchCorpusEntry finds corpus entry matching lemma, sublemma, PoS and tag key pattern,
-// if no entry matches the tag key pattern (e.g. corpus tag key does not contain gender),
-// entries are searched without it
-func (actions *Actions) searchCorpusEntry(ctx context.Context, corpus corpusRef, lemma, sublemma, pos, tagKeyPattern string) (*dictionary.Lemma, error) {
+// mergeCorpusEntries merges entries found for the sublemma into a single entry,
+// entries with different lemmas or PoS are merged with a warning
+func mergeCorpusEntries(sublemma, pos string, entries []dictionary.Lemma) *dictionary.Lemma {
+	entries = mergeTagKeyVariants(entries)
+	if len(entries) == 0 {
+		return nil
+	}
+	if len(entries) > 1 {
+		variantInfo := make([]string, 0, len(entries))
+		for _, item := range entries {
+			variantInfo = append(variantInfo, fmt.Sprintf("%s/%s", item.Lemma, item.PoS))
+		}
+		log.Warn().
+			Str("sublemma", sublemma).
+			Str("pos", pos).
+			Strs("variants", variantInfo).
+			Int("numMatches", len(entries)).
+			Msg("Multiple matches found for sublemma in corpus")
+		entry := entries[0]
+		for _, item := range entries[1:] {
+			entry.PoS += item.PoS
+		}
+		return &entry
+	}
+	return &entries[0]
+}
+
+// searchCorpusEntry finds corpus entry matching lemma, sublemma and PoS
+func (actions *Actions) searchCorpusEntry(ctx context.Context, corpus corpusRef, lemma, sublemma, pos string) (*dictionary.Lemma, error) {
 	if sublemma == "" {
 		return nil, nil
 	}
-
-	search := func(tagKeyPattern string) ([]dictionary.Lemma, error) {
-		return dictionary.Search(
-			ctx,
-			actions.db,
-			corpus.ID,
-			dictionary.SearchWithSublemma(sublemma),
-			util.Ternary(lemma != "", dictionary.SearchWithLemma(lemma), dictionary.SearchWithNoOp()),
-			util.Ternary(pos != "", dictionary.SearchWithPoS(pos), dictionary.SearchWithNoOp()),
-			util.Ternary(tagKeyPattern != "", dictionary.SearchWithTagKey(tagKeyPattern), dictionary.SearchWithNoOp()),
-			dictionary.SearchWithTagKeyDistinction(),
-			dictionary.SearchWithDatasetSizeForIPM(corpus.DatasetSize),
-		)
-	}
-	ans, err := search(tagKeyPattern)
-	if err == nil && len(ans) == 0 && tagKeyPattern != "" {
-		ans, err = search("")
-	}
+	ans, err := dictionary.Search(
+		ctx,
+		actions.db,
+		corpus.ID,
+		dictionary.SearchWithSublemma(sublemma),
+		util.Ternary(lemma != "", dictionary.SearchWithLemma(lemma), dictionary.SearchWithNoOp()),
+		util.Ternary(pos != "", dictionary.SearchWithPoS(pos), dictionary.SearchWithNoOp()),
+		dictionary.SearchWithTagKeyDistinction(),
+		dictionary.SearchWithDatasetSizeForIPM(corpus.DatasetSize),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find sublemma: %w", err)
 	}
+	return mergeCorpusEntries(sublemma, pos, ans), nil
+}
 
-	ans = mergeTagKeyVariants(ans)
-	if len(ans) > 0 {
-		if len(ans) > 1 {
-			variantInfo := make([]string, 0, len(ans))
-			for _, item := range ans {
-				variantInfo = append(variantInfo, fmt.Sprintf("%s/%s", item.Lemma, item.PoS))
-			}
-			log.Warn().
-				Str("sublemma", sublemma).
-				Str("pos", pos).
-				Strs("variants", variantInfo).
-				Int("numMatches", len(ans)).
-				Msg("Multiple matches found for sublemma in corpus")
-			entry := ans[0]
-			for _, item := range ans[1:] {
-				entry.PoS += item.PoS
-			}
-			return &entry, nil
-		}
-		return &ans[0], nil
+// dictLevel is a level of restrictions a query was found with in the corpus dictionary
+type dictLevel int
+
+const (
+	dictLevelNotFound dictLevel = iota
+	// PoS values, gender and aspect
+	dictLevelTags
+	// PoS values only
+	dictLevelPos
+	// no restrictions, any annotation
+	dictLevelAny
+)
+
+func (l dictLevel) String() string {
+	switch l {
+	case dictLevelTags:
+		return "tags"
+	case dictLevelPos:
+		return "pos"
+	case dictLevelAny:
+		return "any"
+	default:
+		return "notFound"
 	}
-	return nil, nil
+}
+
+// dictMatch contains corpus dictionary entries of a single-token query
+// found with the given level of restrictions, Blocked is set when relaxed
+// restrictions found entries found strictly by other queries
+type dictMatch struct {
+	Level   dictLevel
+	Entries []dictionary.Lemma
+	Blocked bool
+}
+
+// dictQueryToken returns the token of a single-token query
+func dictQueryToken(query cqlQuery) (cqlToken, bool) {
+	if len(query.Tokens) != 1 || query.Tokens[0].Sublemma == "" {
+		return cqlToken{}, false
+	}
+	return query.Tokens[0], true
+}
+
+// relaxedDictLevels returns levels of restrictions to try
+// if the token is not found with all of them
+func relaxedDictLevels(token cqlToken) []dictLevel {
+	levels := make([]dictLevel, 0, 2)
+	if token.hasSpecifier() {
+		levels = append(levels, dictLevelPos)
+	}
+	if token.Pos != "" {
+		levels = append(levels, dictLevelAny)
+	}
+	return levels
+}
+
+func dictEntryKey(entry dictionary.Lemma) string {
+	return entry.Lemma + "/" + entry.PoS + "/" + entry.TagKey
+}
+
+func (actions *Actions) searchDictEntries(ctx context.Context, corpusId string, datasetSize int, token cqlToken, level dictLevel) ([]dictionary.Lemma, error) {
+	tagKeyPattern := util.Ternary(level == dictLevelTags, createTagKeyPattern(token), "")
+	pos := util.Ternary(level != dictLevelAny, token.Pos, "")
+	ans, err := dictionary.Search(
+		ctx,
+		actions.db,
+		corpusId,
+		dictionary.SearchWithSublemma(token.Sublemma),
+		util.Ternary(pos != "", dictionary.SearchWithPoS(pos), dictionary.SearchWithNoOp()),
+		util.Ternary(tagKeyPattern != "", dictionary.SearchWithTagKey(tagKeyPattern), dictionary.SearchWithNoOp()),
+		dictionary.SearchWithTagKeyDistinction(),
+		dictionary.SearchWithDatasetSizeForIPM(datasetSize),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search corpus dictionary: %w", err)
+	}
+	return ans, nil
+}
+
+// dictSearch searches the token in the corpus dictionary with the level of restrictions
+type dictSearch func(token cqlToken, level dictLevel) ([]dictionary.Lemma, error)
+
+// findDictMatches finds single-token queries in the corpus dictionary. Queries are searched
+// with all their restrictions (PoS, gender, aspect) first, restrictions of queries not found
+// are removed step by step. Entries found with all restrictions by other queries
+// (e.g. masculine variant of the word) are not used for relaxed queries.
+func findDictMatches(queries []cqlQuery, search dictSearch) ([]dictMatch, error) {
+	matches := make([]dictMatch, len(queries))
+	strictEntries := make(map[string]struct{})
+	for i, query := range queries {
+		token, ok := dictQueryToken(query)
+		if !ok {
+			continue
+		}
+		entries, err := search(token, dictLevelTags)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) > 0 {
+			matches[i] = dictMatch{Level: dictLevelTags, Entries: entries}
+			for _, entry := range entries {
+				strictEntries[dictEntryKey(entry)] = struct{}{}
+			}
+		}
+	}
+
+	for i, query := range queries {
+		token, ok := dictQueryToken(query)
+		if !ok || matches[i].Level != dictLevelNotFound {
+			continue
+		}
+		for _, level := range relaxedDictLevels(token) {
+			entries, err := search(token, level)
+			if err != nil {
+				return nil, err
+			}
+			if len(entries) == 0 {
+				continue
+			}
+			// more relaxed levels would find the other query entries too
+			if slices.ContainsFunc(entries, func(entry dictionary.Lemma) bool {
+				_, ok := strictEntries[dictEntryKey(entry)]
+				return ok
+			}) {
+				matches[i].Blocked = true
+				break
+			}
+			matches[i] = dictMatch{Level: level, Entries: entries}
+			break
+		}
+	}
+	return matches, nil
+}
+
+// searchDictMatches finds single-token queries in the corpus dictionary (see findDictMatches)
+func (actions *Actions) searchDictMatches(ctx context.Context, corpusId string, datasetSize int, queries []cqlQuery) ([]dictMatch, error) {
+	return findDictMatches(queries, func(token cqlToken, level dictLevel) ([]dictionary.Lemma, error) {
+		return actions.searchDictEntries(ctx, corpusId, datasetSize, token, level)
+	})
+}
+
+// searchCorporaDictMatches searches queries in dictionaries of the searched corpus
+// and the CQL corpora, matches are mapped by corpus ID
+func (actions *Actions) searchCorporaDictMatches(ctx context.Context, corpus corpusRef, queries []cqlQuery) (map[string][]dictMatch, error) {
+	result := make(map[string][]dictMatch, len(corpus.CQLCorpora)+1)
+	matches, err := actions.searchDictMatches(ctx, corpus.ID, corpus.DatasetSize, queries)
+	if err != nil {
+		return nil, err
+	}
+	result[corpus.ID] = matches
+	for _, cqlCorpus := range corpus.CQLCorpora {
+		if _, ok := result[cqlCorpus.ID]; ok || !cqlCorpus.HasDict {
+			continue
+		}
+		matches, err := actions.searchDictMatches(ctx, cqlCorpus.ID, 0, queries)
+		if err != nil {
+			return nil, err
+		}
+		result[cqlCorpus.ID] = matches
+	}
+	return result, nil
+}
+
+// itemDictMatches returns matches of the i-th query mapped by corpus ID
+func itemDictMatches(matches map[string][]dictMatch, i int) map[string]dictMatch {
+	result := make(map[string]dictMatch, len(matches))
+	for corpusId, corpusMatches := range matches {
+		result[corpusId] = corpusMatches[i]
+	}
+	return result
 }
 
 func (actions *Actions) searchOtherCorpusSublemmata(ctx context.Context, corpus corpusRef, lemma, sublemma, pos string) ([]dictionary.Lemma, error) {
@@ -283,14 +456,25 @@ func (actions *Actions) searchCorpusOnlyEntries(ctx context.Context, corpus corp
 		if len(entry.Sublemmas) == 0 {
 			continue
 		}
-		result = append(result, newCorpusOnlyVariant(corpus, entry, len(result)))
+		variant, err := actions.newCorpusOnlyVariant(ctx, corpus, entry, len(result))
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, variant)
 	}
 	return result, nil
 }
 
 // newCorpusOnlyVariant turns corpus entry (with a single sublemma) into a variant
 // that has no lexicon counterpart
-func newCorpusOnlyVariant(corpus corpusRef, entry dictionary.Lemma, idx int) dictionary.Lemma {
+func (actions *Actions) newCorpusOnlyVariant(ctx context.Context, corpus corpusRef, entry dictionary.Lemma, idx int) (dictionary.Lemma, error) {
+	query := corpusEntryQuery(entry)
+	dictMatches, err := actions.searchCorporaDictMatches(ctx, corpus, []cqlQuery{query})
+	if err != nil {
+		return dictionary.Lemma{}, err
+	}
+	trace := &CQLTrace{Query: query.clone()}
+	cql := actions.createCQL(corpus.CQLCorpora, query, itemDictMatches(dictMatches, 0), trace)
 	entry.ID = entryID(entryOriginCorpus, idx)
 	key := corpusLexKey(entry.Sublemmas[0].Value, entry)
 	entry.ExtraData = LexExtraData{
@@ -302,8 +486,10 @@ func newCorpusOnlyVariant(corpus corpusRef, entry dictionary.Lemma, idx int) dic
 			Sources:       map[Source][]LexID{SourceCorpus: {{Key: key}}},
 			Group:         corpusOnlyGroup,
 		},
+		CQL:   cql,
+		Trace: trace,
 	}
-	return entry
+	return entry, nil
 }
 
 // splitBySublemma expands corpus entries to have one entry per sublemma,
@@ -377,61 +563,75 @@ func (actions *Actions) lemmatizeLexItem(ctx context.Context, corpus corpusRef, 
 }
 
 // createTagKeyPattern creates a regular expression matching corpus tag keys
-// with PoS, gender and aspect of the lex key, unknown values match anything
-func createTagKeyPattern(key LexKey) string {
-	if key.Pos == "" {
+// with PoS values, gender and aspect of the token, missing values match anything
+// (biaspectual verbs are not restricted)
+func createTagKeyPattern(token cqlToken) string {
+	if token.Pos == "" {
 		return ""
 	}
-	gender := util.Ternary(key.Gender == GenderMascAnimInan || key.Gender == GenderMascUnknown, "[MI]", key.Gender)
-	return fmt.Sprintf(
-		"^[%s].%s.........%s..",
-		key.Pos,
-		util.Ternary(gender != "" && gender != GenderUnknown, gender, "."),
-		util.Ternary(key.Aspect != "" && key.Aspect != AspectUnknown, key.Aspect, "."),
-	)
+	gender := util.Ternary(token.Gender == tagGenderMasc, "[MI]", token.Gender)
+	aspect := util.Ternary(restrictsAspect(token.Aspect), token.Aspect, "")
+	return fmt.Sprintf("^[%s].%s.........%s..", token.Pos, cmp.Or(gender, "."), cmp.Or(aspect, "."))
 }
 
-// findCorpusEntry finds corpus entry for the lex item. Multi-word terms are searched
+// fieldAt returns i-th field or the default value if missing
+func fieldAt(fields []string, i int, def string) string {
+	if i < len(fields) {
+		return fields[i]
+	}
+	return def
+}
+
+// findCorpusEntry finds corpus entry for the lex item. Single words use entries found
+// in the corpus dictionary (see searchDictMatches), multi-word terms are searched
 // word by word and merged into a single entry. Words not found in corpus are replaced
 // with minimal entries created from lexicon data.
-func (actions *Actions) findCorpusEntry(ctx context.Context, corpus corpusRef, item LexItem, lemmatized LemmatizedTerm) (*dictionary.Lemma, error) {
+func (actions *Actions) findCorpusEntry(ctx context.Context, corpus corpusRef, item LexItem, lemmatized LemmatizedTerm, match dictMatch) (*dictionary.Lemma, error) {
 	multiWord := lemmatized.isMultiWord()
 	specifier := util.Ternary(multiWord, "", corpusSpecifier(item.Key))
-	tagKeyPattern := util.Ternary(multiWord, "", createTagKeyPattern(item.Key))
 	// use lemmatized term only for multi-word terms, otherwise use the lemma from lexicon
-	lemmas := strings.Fields(util.Ternary(multiWord, lemmatized.Lemma, item.Key.Lemma))
+	lemmas := strings.Fields(lemmatized.Lemma)
 	sublemmas := strings.Fields(util.Ternary(multiWord, lemmatized.Sublemma, item.Key.Lemma))
 	pos := util.Ternary(multiWord, "", item.Key.Pos)
 
 	if len(sublemmas) == 0 {
 		return newLexEntry(item.Key.Lemma, pos, specifier), nil
 	}
+	if !multiWord && len(sublemmas) == 1 {
+		entry := mergeCorpusEntries(sublemmas[0], pos, match.Entries)
+		return corpusOrLexEntry(entry, sublemmas[0], pos, specifier), nil
+	}
 
 	entries := make([]*dictionary.Lemma, 0, len(sublemmas))
 	for i, sublemma := range sublemmas {
-		lemma := sublemma
-		if i < len(lemmas) {
-			lemma = lemmas[i]
+		lemma := ""
+		if multiWord {
+			lemma = fieldAt(lemmas, i, sublemma)
 		}
-		entry, err := actions.searchCorpusEntry(ctx, corpus, lemma, sublemma, pos, tagKeyPattern)
+		entry, err := actions.searchCorpusEntry(ctx, corpus, lemma, sublemma, pos)
 		if err != nil {
 			return nil, err
 		}
-		if entry == nil {
-			entry = newLexEntry(sublemma, pos, specifier)
-		} else {
-			entry.ID = entryOriginCorpus
-			if tagKeyToSpecifier(*entry) == "" {
-				setTagKeySpecifier(entry, specifier)
-			}
-		}
-		entries = append(entries, entry)
+		entries = append(entries, corpusOrLexEntry(entry, sublemma, pos, specifier))
 	}
 
 	if len(entries) == 1 {
 		return entries[0], nil
 	}
 	return actions.mergeMultiWordCorpusEntries(item, entries), nil
+}
+
+// corpusOrLexEntry marks the found corpus entry,
+// a minimal lex entry is created if the entry is missing
+func corpusOrLexEntry(entry *dictionary.Lemma, value, pos, specifier string) *dictionary.Lemma {
+	if entry == nil {
+		return newLexEntry(value, pos, specifier)
+	}
+	entry.ID = entryOriginCorpus
+	if tagKeyToSpecifier(*entry) == "" {
+		setTagKeySpecifier(entry, specifier)
+	}
+	return entry
 }
 
 // corpusSpecifier converts lexicon gender/aspect to corpus specifier,
@@ -467,16 +667,12 @@ func attachCorpusSource(item *LexItem, entry *dictionary.Lemma) {
 	}
 }
 
-// ensureSearchedForm adds the searched term to forms of the entry,
-// if the entry belongs to the searched candidate and the form is missing
-func ensureSearchedForm(entry *dictionary.Lemma, candidateSublemma, searchTerm, formSublemma string) {
-	belongsToCandidate := slices.ContainsFunc(entry.Sublemmas, func(s dictionary.Sublemma) bool {
-		return s.Value == candidateSublemma
-	})
+// ensureSearchedForm adds the searched term to forms of the entry if the form is missing
+func ensureSearchedForm(entry *dictionary.Lemma, searchTerm, formSublemma string) {
 	hasForm := slices.ContainsFunc(entry.Forms, func(f dictionary.Form) bool {
 		return f.Value == searchTerm
 	})
-	if belongsToCandidate && !hasForm {
+	if !hasForm {
 		entry.Forms = append(entry.Forms, dictionary.Form{Value: searchTerm, Sublemma: formSublemma})
 	}
 }

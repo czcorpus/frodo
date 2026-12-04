@@ -317,10 +317,14 @@ func main() {
 		ujcActionsHandler.SearchSJC,
 	)
 
-	lexActionsHandler := lex.NewActions(laDB, dictActionsHandler, conf.UJC.SourcePriority)
+	lexActionsHandler := lex.NewActions(laDB, dictActionsHandler, conf.CorporaSetup, conf.UJC.SourcePriority, conf.UJC.CQLCorpora, conf.UJC.CQLCorpusAliases, conf.UJC.CQLTagsets)
 	engine.GET(
 		"/dictionary/lex/:corpusId/search/:term",
 		lexActionsHandler.SearchWord,
+	)
+	engine.GET(
+		"/dictionary/lex/sample",
+		lexActionsHandler.Sample,
 	)
 
 	engine.GET(

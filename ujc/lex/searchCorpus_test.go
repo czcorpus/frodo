@@ -18,8 +18,11 @@ package lex
 
 import (
 	"frodo/dictionary"
+	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/czcorpus/cnc-gokit/util"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -104,11 +107,96 @@ func TestMergeTagKeyVariants(t *testing.T) {
 }
 
 func TestCreateTagKeyPattern(t *testing.T) {
-	assert.Equal(t, "^[N].F............", createTagKeyPattern(LexKey{Pos: "N", Gender: "F"}))
-	assert.Equal(t, "^[N].[MI]............", createTagKeyPattern(LexKey{Pos: "N", Gender: GenderMascUnknown}))
-	assert.Equal(t, "^[N]..............", createTagKeyPattern(LexKey{Pos: "N", Gender: GenderUnknown}))
-	assert.Equal(t, "^[V]...........P..", createTagKeyPattern(LexKey{Pos: "V", Aspect: "P"}))
-	assert.Equal(t, "", createTagKeyPattern(LexKey{Lemma: "pes"}))
+	assert.Equal(t, "^[N].F............", createTagKeyPattern(cqlToken{Pos: "N", Gender: "F"}))
+	assert.Equal(t, "^[N].[MI]............", createTagKeyPattern(cqlToken{Pos: "N", Gender: tagGenderMasc}))
+	assert.Equal(t, "^[NAF]..............", createTagKeyPattern(cqlToken{Pos: "NAF"}))
+	assert.Equal(t, "^[V]...........P..", createTagKeyPattern(cqlToken{Pos: "V", Aspect: "P"}))
+	assert.Equal(t, "^[V]..............", createTagKeyPattern(cqlToken{Pos: "V", Aspect: AspectBoth}))
+	assert.Equal(t, "", createTagKeyPattern(cqlToken{Lemma: "pes"}))
+}
+
+// fakeDictSearch searches entries (with a single sublemma) like the corpus dictionary
+func fakeDictSearch(entries ...dictionary.Lemma) dictSearch {
+	return func(token cqlToken, level dictLevel) ([]dictionary.Lemma, error) {
+		tagKeyPattern := regexp.MustCompile(util.Ternary(level == dictLevelTags, createTagKeyPattern(token), ""))
+		var ans []dictionary.Lemma
+		for _, entry := range entries {
+			if entry.Sublemmas[0].Value != token.Sublemma ||
+				level != dictLevelAny && token.Pos != "" && !strings.Contains(token.Pos, entry.PoS) ||
+				!tagKeyPattern.MatchString(entry.TagKey) {
+				continue
+			}
+			ans = append(ans, entry)
+		}
+		return ans, nil
+	}
+}
+
+func dictEntry(lemma, tagKey string) dictionary.Lemma {
+	return dictionary.Lemma{Lemma: lemma, PoS: tagKey[:1], TagKey: tagKey, Sublemmas: []dictionary.Sublemma{{Value: lemma}}}
+}
+
+func singleTokenQuery(token cqlToken) cqlQuery {
+	return cqlQuery{Tokens: []cqlToken{token}}
+}
+
+func TestFindDictMatchesRelaxGender(t *testing.T) {
+	lurdyI := dictEntry("Lurdy", "N-I------------")
+	matches, err := findDictMatches(
+		[]cqlQuery{singleTokenQuery(cqlToken{Sublemma: "Lurdy", Pos: "N", Gender: "F"})},
+		fakeDictSearch(lurdyI),
+	)
+	assert.NoError(t, err)
+	assert.Equal(t, []dictMatch{{Level: dictLevelPos, Entries: []dictionary.Lemma{lurdyI}}}, matches)
+}
+
+func TestFindDictMatchesRelaxPos(t *testing.T) {
+	mismasN := dictEntry("mišmaš", "N-I------------")
+	matches, err := findDictMatches(
+		[]cqlQuery{singleTokenQuery(cqlToken{Sublemma: "mišmaš", Pos: "A"})},
+		fakeDictSearch(mismasN),
+	)
+	assert.NoError(t, err)
+	assert.Equal(t, []dictMatch{{Level: dictLevelAny, Entries: []dictionary.Lemma{mismasN}}}, matches)
+}
+
+func TestFindDictMatchesStrictSibling(t *testing.T) {
+	lurdyI := dictEntry("Lurdy", "N-I------------")
+	matches, err := findDictMatches(
+		[]cqlQuery{
+			singleTokenQuery(cqlToken{Sublemma: "Lurdy", Pos: "N", Gender: "F"}),
+			singleTokenQuery(cqlToken{Sublemma: "Lurdy", Pos: "N", Gender: "I"}),
+		},
+		fakeDictSearch(lurdyI),
+	)
+	assert.NoError(t, err)
+	assert.Equal(t, []dictMatch{{Blocked: true}, {Level: dictLevelTags, Entries: []dictionary.Lemma{lurdyI}}}, matches)
+}
+
+func TestFindDictMatchesSharedRelaxed(t *testing.T) {
+	lurdyI := dictEntry("Lurdy", "N-I------------")
+	matches, err := findDictMatches(
+		[]cqlQuery{
+			singleTokenQuery(cqlToken{Sublemma: "Lurdy", Pos: "N", Gender: "F"}),
+			singleTokenQuery(cqlToken{Sublemma: "Lurdy", Pos: "N", Gender: "N"}),
+		},
+		fakeDictSearch(lurdyI),
+	)
+	assert.NoError(t, err)
+	relaxed := dictMatch{Level: dictLevelPos, Entries: []dictionary.Lemma{lurdyI}}
+	assert.Equal(t, []dictMatch{relaxed, relaxed}, matches)
+}
+
+func TestFindDictMatchesSkipped(t *testing.T) {
+	matches, err := findDictMatches(
+		[]cqlQuery{
+			singleTokenQuery(cqlToken{Sublemma: "covid", Pos: "N", Gender: "I"}),
+			{Tokens: []cqlToken{{Sublemma: "po"}, {Sublemma: "anglicku"}}},
+		},
+		fakeDictSearch(dictEntry("pes", "N-M------------")),
+	)
+	assert.NoError(t, err)
+	assert.Equal(t, []dictMatch{{}, {}}, matches)
 }
 
 func TestFilterDerivedEntries(t *testing.T) {
