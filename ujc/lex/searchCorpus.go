@@ -658,11 +658,25 @@ func newLexEntry(value, pos, specifier string) *dictionary.Lemma {
 	return entry
 }
 
+// asReflexiveVerb turns merged reflexive verb entry ("smát se", PoS "V P")
+// into a single verb entry, other entries are returned unchanged
+func asReflexiveVerb(entry dictionary.Lemma) dictionary.Lemma {
+	pos := strings.Fields(entry.PoS)
+	sublemmas := strings.Fields(entry.Sublemmas[0].Value)
+	if len(pos) == 2 && pos[0] == PosVerb && len(sublemmas) == 2 && slices.Contains(reflexiveParticles, sublemmas[1]) {
+		entry.PoS = PosVerb
+		entry.TagKey = fieldAt(strings.Fields(entry.TagKey), 0, "")
+	}
+	return entry
+}
+
 // attachCorpusSource adds the corpus entry as a source of the lex item
 func attachCorpusSource(item *LexItem, entry *dictionary.Lemma) {
-	item.Sources[SourceCorpus] = []LexID{{Key: corpusLexKey(entry.Sublemmas[0].Value, *entry)}}
-	// use corpus PoS if pos source is unknown
-	if item.PosSource == SourceEmpty {
+	keyEntry := asReflexiveVerb(*entry)
+	item.Sources[SourceCorpus] = []LexID{{Key: corpusLexKey(entry.Sublemmas[0].Value, keyEntry)}}
+	// use corpus PoS if pos source is unknown,
+	// merged multi-word PoS (e.g. "N A") is not meaningful
+	if item.PosSource == SourceEmpty && !strings.Contains(keyEntry.PoS, " ") {
 		item.PosSource = SourceCorpus
 	}
 }
