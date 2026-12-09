@@ -102,27 +102,25 @@ func ReadTSV(ctx context.Context, path string) (<-chan importDataChunk, error) {
 				Plurality:   strconv.Itoa(plurality),
 				Changed:     fields[12],
 			}
-			if item.LemmaType != "víceslovné" {
-				chunk[i] = item
-				if item.Pos == "" {
-					ans <- importDataChunk{Error: fmt.Errorf("line %d: empty pos", lineNum), NotFatal: true}
-					continue
+			chunk[i] = item
+			if item.Pos == "" {
+				item.Pos = lex.PosUnkn
+				ans <- importDataChunk{Error: fmt.Errorf("line %d: empty pos, using '%s'", lineNum, lex.PosUnkn), NotFatal: true}
+			}
+
+			if i == procChunkSize-1 {
+				select {
+				case <-ctx.Done():
+					return
+				default:
 				}
 
-				if i == procChunkSize-1 {
-					select {
-					case <-ctx.Done():
-						return
-					default:
-					}
+				ans <- importDataChunk{Items: chunk}
+				i = 0
+				chunk = make([]SrcFileRow, procChunkSize)
 
-					ans <- importDataChunk{Items: chunk}
-					i = 0
-					chunk = make([]SrcFileRow, procChunkSize)
-
-				} else {
-					i++
-				}
+			} else {
+				i++
 			}
 		}
 		if err := scanner.Err(); err != nil {

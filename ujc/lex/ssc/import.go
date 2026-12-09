@@ -143,8 +143,8 @@ func ReadTSV(ctx context.Context, path string, strip, expand bool) (<-chan impor
 				Changed:     fields[12],
 			}
 			if row.Pos == "" {
-				ans <- importDataChunk{Error: fmt.Errorf("line %d: empty pos", lineNum)}
-				return
+				row.Pos = lex.PosUnkn
+				ans <- importDataChunk{Error: fmt.Errorf("line %d: empty pos, using '%s'", lineNum, lex.PosUnkn), NotFatal: true}
 			}
 
 			if strip {
