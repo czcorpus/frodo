@@ -121,6 +121,9 @@ CREATE TABLE lex_suggestions (
 	INDEX idx_lex_suggestions_search_key (search_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;`
 
+// lex_search maps lexicon terms to their corpus lemma and sublemma, so a term
+// is found even if the searched word differs from it (lexicon and corpus
+// lemmas may differ). Built from lex_dictionary by `lex generate-search`.
 var searchTable = `
 CREATE TABLE lex_search (
 	term TEXT NOT NULL,

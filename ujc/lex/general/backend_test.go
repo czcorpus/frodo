@@ -62,17 +62,22 @@ func TestGenerateLexSearchTable(t *testing.T) {
 		INSERT INTO lex_dictionary (lemma) VALUES
 			('karel'),
 			('Jana Nováková'),
-			('dům');
+			('dům'),
+			('hrad');
 		INSERT INTO corp_word (id, value, lemma, sublemma, count) VALUES
 			('w0', 'karel', 'karel', 'karel', 12),
 			('w1', 'jana', 'Jana', 'Jana', 10),
 			('w2', 'nováková', 'Novák', 'Novák', 7),
-			('w3', 'dům', 'dům', 'dům', 9);
+			('w3', 'dům', 'dům', 'dům', 9),
+			('w4', 'hrad', 'hradit', 'hradit', 20),
+			('w5', 'hrad', 'hrad', 'hrad', 5);
 		INSERT INTO corp_term_search (word_id, value, value_lc) VALUES
 			('w0', 'Karel', 'karel'),
 			('w1', 'Jana', 'jana'),
 			('w2', 'Nováková', 'nováková'),
-			('w3', 'dům', 'dům');
+			('w3', 'dům', 'dům'),
+			('w4', 'hrad', 'hrad'),
+			('w5', 'hrad', 'hrad');
 	`)
 	require.NoError(t, err)
 
@@ -104,7 +109,10 @@ func TestGenerateLexSearchTable(t *testing.T) {
 		}{lemma: lemma, sublemma: sublemma, sublemma_lc: sublemma_lc, term_lc: term_lc}
 	}
 	require.NoError(t, rows.Err())
-	require.Len(t, got, 3)
+	require.Len(t, got, 4)
+	// sublemma equal to the term is preferred to more frequent matches
+	require.Equal(t, "hrad", got["hrad"].lemma)
+	require.Equal(t, "hrad", got["hrad"].sublemma)
 	require.Equal(t, "dům", got["dům"].lemma)
 	require.Equal(t, "dům", got["dům"].sublemma)
 	require.Equal(t, "dům", got["dům"].sublemma_lc)
