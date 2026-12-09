@@ -54,7 +54,41 @@ type importDataChunk struct {
 	NotFatal bool
 }
 
-func ReadTSV(ctx context.Context, path string) (<-chan importDataChunk, error) {
+// expandParentheses expands optional parts of a lemma written in parentheses,
+// e.g. "blondýn(k)a" -> ["blondýna", "blondýnka"]. Multiple optional parts
+// produce all combinations. Lemmas without parentheses are returned unchanged.
+func expandParentheses(value string) ([]string, error) {
+	start := strings.IndexRune(value, '(')
+	end := strings.IndexRune(value, ')')
+	if start == -1 && end == -1 {
+		return []string{value}, nil
+	}
+	if start == -1 || end == -1 || end < start {
+		return nil, fmt.Errorf("unbalanced parentheses in %q", value)
+	}
+	optional := value[start+1 : end]
+	if strings.ContainsRune(optional, '(') {
+		return nil, fmt.Errorf("nested parentheses in %q", value)
+	}
+	rest, err := expandParentheses(value[end+1:])
+	if err != nil {
+		return nil, err
+	}
+	prefix := value[:start]
+	ans := make([]string, 0, 2*len(rest))
+	for _, r := range rest {
+		ans = append(ans, prefix+r)
+	}
+	for _, r := range rest {
+		ans = append(ans, prefix+optional+r)
+	}
+	return ans, nil
+}
+
+// ReadTSV reads SSC source data. If expand is true, variants containing
+// optional parts in parentheses (e.g. "blondýn(k)a") are replaced
+// by all their expanded forms, each with the same values of other columns.
+func ReadTSV(ctx context.Context, path string, expand bool) (<-chan importDataChunk, error) {
 	ans := make(chan importDataChunk, 50)
 	go func() {
 		defer close(ans)
@@ -69,8 +103,7 @@ func ReadTSV(ctx context.Context, path string) (<-chan importDataChunk, error) {
 		scanner.Scan() // first line is header
 		lineNum := 1
 
-		chunk := make([]SrcFileRow, procChunkSize)
-		i := 0
+		chunk := make([]SrcFileRow, 0, procChunkSize)
 		for scanner.Scan() {
 			lineNum++
 			line := scanner.Text()
@@ -87,7 +120,7 @@ func ReadTSV(ctx context.Context, path string) (<-chan importDataChunk, error) {
 			if !ok {
 				ans <- importDataChunk{Error: fmt.Errorf("unknown plurality value: %s", fields[11])}
 			}
-			chunk[i] = SrcFileRow{
+			row := SrcFileRow{
 				ParentID:    fields[0],
 				EntryID:     fields[1],
 				Type:        fields[2],
@@ -102,12 +135,29 @@ func ReadTSV(ctx context.Context, path string) (<-chan importDataChunk, error) {
 				Plurality:   strconv.Itoa(plurality),
 				Changed:     fields[12],
 			}
-			if chunk[i].Pos == "" {
+			if row.Pos == "" {
 				ans <- importDataChunk{Error: fmt.Errorf("line %d: empty pos", lineNum)}
 				return
 			}
 
-			if i == procChunkSize-1 {
+			variants := []string{row.Variant}
+			if expand {
+				variants, err = expandParentheses(row.Variant)
+				if err != nil {
+					ans <- importDataChunk{Error: fmt.Errorf("line %d: %w", lineNum, err)}
+					return
+				}
+				if len(variants) > 1 {
+					ans <- importDataChunk{Error: fmt.Errorf("line %d: expanded %q to %d variants", lineNum, row.Variant, len(variants)), NotFatal: true}
+				}
+			}
+			for _, v := range variants {
+				expRow := row
+				expRow.Variant = v
+				chunk = append(chunk, expRow)
+			}
+
+			if len(chunk) >= procChunkSize {
 				select {
 				case <-ctx.Done():
 					return
@@ -115,18 +165,14 @@ func ReadTSV(ctx context.Context, path string) (<-chan importDataChunk, error) {
 				}
 
 				ans <- importDataChunk{Items: chunk}
-				i = 0
-				chunk = make([]SrcFileRow, procChunkSize)
-
-			} else {
-				i++
+				chunk = make([]SrcFileRow, 0, procChunkSize)
 			}
 		}
 		if err := scanner.Err(); err != nil {
 			ans <- importDataChunk{Error: fmt.Errorf("failed to read TSV file: %w", err)}
 		}
-		if i > 0 {
-			ans <- importDataChunk{Items: chunk[:i]}
+		if len(chunk) > 0 {
+			ans <- importDataChunk{Items: chunk}
 		}
 	}()
 

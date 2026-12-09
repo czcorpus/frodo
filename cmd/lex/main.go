@@ -50,6 +50,7 @@ type importArgs struct {
 	inputFile   string
 	serviceType string
 	dryRun      bool
+	expand      bool
 }
 
 // Update subcommand flags
@@ -191,7 +192,7 @@ func runSscImport(args importArgs) {
 	}
 
 	log.Info().Msg("Reading SSC data from TSV file")
-	data, err := ssc.ReadTSV(ctx, args.inputFile)
+	data, err := ssc.ReadTSV(ctx, args.inputFile, args.expand)
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed to import data")
 	}
@@ -261,6 +262,7 @@ func main() {
 	var importOpts importArgs
 	importCmd.StringVar(&importOpts.serviceType, "service", "", "type of service data to import (required)")
 	importCmd.BoolVar(&importOpts.dryRun, "dry-run", false, "perform a dry run without making changes")
+	importCmd.BoolVar(&importOpts.expand, "expand", false, "expand lemmas with optional parts in parentheses, e.g. blondýn(k)a -> blondýna, blondýnka (ssc only)")
 
 	// Define flags for update subcommand
 	var updateOpts updateArgs
