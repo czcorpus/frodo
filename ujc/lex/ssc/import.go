@@ -85,10 +85,17 @@ func expandParentheses(value string) ([]string, error) {
 	return ans, nil
 }
 
-// ReadTSV reads SSC source data. If expand is true, variants containing
+// stripMarkers removes leading and trailing marker characters
+// '~' and '*' from a lemma, e.g. "~ový" -> "ový", "pes*" -> "pes".
+func stripMarkers(value string) string {
+	return strings.Trim(value, "~*")
+}
+
+// ReadTSV reads SSC source data. If strip is true, leading/trailing markers
+// '~' and '*' are removed from variants. If expand is true, variants containing
 // optional parts in parentheses (e.g. "blondýn(k)a") are replaced
 // by all their expanded forms, each with the same values of other columns.
-func ReadTSV(ctx context.Context, path string, expand bool) (<-chan importDataChunk, error) {
+func ReadTSV(ctx context.Context, path string, strip, expand bool) (<-chan importDataChunk, error) {
 	ans := make(chan importDataChunk, 50)
 	go func() {
 		defer close(ans)
@@ -138,6 +145,13 @@ func ReadTSV(ctx context.Context, path string, expand bool) (<-chan importDataCh
 			if row.Pos == "" {
 				ans <- importDataChunk{Error: fmt.Errorf("line %d: empty pos", lineNum)}
 				return
+			}
+
+			if strip {
+				if stripped := stripMarkers(row.Variant); stripped != row.Variant {
+					ans <- importDataChunk{Error: fmt.Errorf("line %d: stripped markers %q -> %q", lineNum, row.Variant, stripped), NotFatal: true}
+					row.Variant = stripped
+				}
 			}
 
 			variants := []string{row.Variant}

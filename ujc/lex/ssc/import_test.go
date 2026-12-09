@@ -40,3 +40,10 @@ func TestExpandParentheses(t *testing.T) {
 	_, err = expandParentheses("a((b))")
 	assert.Error(t, err)
 }
+
+func TestStripMarkers(t *testing.T) {
+	assert.Equal(t, "ový", stripMarkers("~ový"))
+	assert.Equal(t, "pes", stripMarkers("pes*"))
+	assert.Equal(t, "pes", stripMarkers("*~pes~*"))
+	assert.Equal(t, "a~b*c", stripMarkers("a~b*c"))
+}
