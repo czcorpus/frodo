@@ -40,6 +40,7 @@ const (
 	cmdActionImport         cmdAction = "import"
 	cmdActionUpdate         cmdAction = "update"
 	cmdActionGenerateSearch cmdAction = "generate-search"
+	cmdActionGenerateSugg   cmdAction = "generate-suggestions"
 	cmdActionTest           cmdAction = "test"
 	cmdActionTestSave       cmdAction = "test-save"
 )
@@ -220,6 +221,29 @@ func runSscUpdate(args updateArgs) error {
 	return nil
 }
 
+func runGenerateLexSuggestionsTable(configPath string) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	conf := cnf.LoadConfig(configPath)
+	db, err := mysql.OpenDB(*conf.LiveAttrs.DB)
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	if err := general.GenerateLexSuggestionsTable(ctx, tx); err != nil {
+		tx.Rollback()
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	if err := tx.Commit(); err != nil {
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	log.Info().Msg("...DONE")
+}
+
 func runGenerateLexSearchTable(args generateSearchArgs) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -248,7 +272,7 @@ func runGenerateLexSearchTable(args generateSearchArgs) {
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionTest, cmdActionTestSave)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave)
 		os.Exit(1)
 	}
 
@@ -339,6 +363,13 @@ func main() {
 		generateSearchOpts.configPath = generateSearchCmd.Arg(0)
 		runGenerateLexSearchTable(generateSearchOpts)
 
+	case cmdActionGenerateSugg:
+		if len(os.Args) < 3 {
+			fmt.Fprintf(os.Stderr, "Usage: %s %s <config>\n", os.Args[0], cmdActionGenerateSugg)
+			os.Exit(1)
+		}
+		runGenerateLexSuggestionsTable(os.Args[2])
+
 	case cmdActionTest:
 		if err := testCmd.Parse(os.Args[2:]); err != nil {
 			os.Exit(1)
@@ -364,7 +395,7 @@ func main() {
 
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", os.Args[1])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionTest, cmdActionTestSave)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave)
 		os.Exit(1)
 	}
 }
