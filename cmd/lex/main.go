@@ -43,6 +43,7 @@ const (
 	cmdActionGenerateSugg   cmdAction = "generate-suggestions"
 	cmdActionTest           cmdAction = "test"
 	cmdActionTestSave       cmdAction = "test-save"
+	cmdActionUnreachable    cmdAction = "unreachable"
 )
 
 // Import subcommand flags
@@ -272,7 +273,7 @@ func runGenerateLexSearchTable(args generateSearchArgs) {
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable)
 		os.Exit(1)
 	}
 
@@ -282,6 +283,7 @@ func main() {
 	generateSearchCmd := flag.NewFlagSet(string(cmdActionGenerateSearch), flag.ExitOnError)
 	testCmd := flag.NewFlagSet(string(cmdActionTest), flag.ExitOnError)
 	saveCmd := flag.NewFlagSet(string(cmdActionTestSave), flag.ExitOnError)
+	unreachableCmd := flag.NewFlagSet(string(cmdActionUnreachable), flag.ExitOnError)
 
 	// Define flags for import subcommand
 	var importOpts importArgs
@@ -307,6 +309,12 @@ func main() {
 
 	// Define flags for save variant subcommand
 	var saveOpts saveArgs
+
+	// Define flags for unreachable subcommand
+	var unreachableOpts unreachableArgs
+	unreachableCmd.StringVar(&unreachableOpts.outDir, "out", ".", "directory for the result TSV files")
+	unreachableCmd.IntVar(&unreachableOpts.workers, "workers", 8, "number of parallel workers")
+	unreachableCmd.IntVar(&unreachableOpts.limit, "limit", 0, "analyze only first N lemmas (for testing)")
 
 	// Parse based on subcommand
 	switch cmdAction(os.Args[1]) {
@@ -393,9 +401,23 @@ func main() {
 			os.Exit(1)
 		}
 
+	case cmdActionUnreachable:
+		if err := unreachableCmd.Parse(os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		unreachableOpts.configPath = unreachableCmd.Arg(0)
+		if unreachableOpts.configPath == "" {
+			fmt.Fprintf(os.Stderr, "Usage: %s %s [options] <config>\n", os.Args[0], cmdActionUnreachable)
+			os.Exit(1)
+		}
+		if err := runUnreachableAnalysis(unreachableOpts); err != nil {
+			fmt.Fprintf(os.Stderr, "analysis failed: %v\n", err)
+			os.Exit(1)
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", os.Args[1])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable)
 		os.Exit(1)
 	}
 }
