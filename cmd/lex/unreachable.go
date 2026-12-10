@@ -90,14 +90,19 @@ func dtijcrPos(pos string) bool {
 	return false
 }
 
-// posCompatible approximates PoS matching of the search (see lex.SearchSources)
+// posCompatible approximates PoS matching of the search (see lex.SearchSources),
+// unknown PoS is handled by keyDiff
 func posCompatible(a, b string) bool {
-	return a == b || a == lex.PosUnkn || b == lex.PosUnkn || (dtijcrPos(a) && dtijcrPos(b))
+	return a == b || (dtijcrPos(a) && dtijcrPos(b))
 }
 
 // keyDiff lists attributes of a and b that would prevent their matching in search
 func keyDiff(a, b lex.LexKey) []string {
 	diff := make([]string, 0, 5)
+	// unknown PoS matches any record regardless of its other attributes (see lex.SearchSources)
+	if a.Pos == lex.PosUnkn || b.Pos == lex.PosUnkn {
+		return diff
+	}
 	if !posCompatible(a.Pos, b.Pos) {
 		diff = append(diff, "pos")
 	}

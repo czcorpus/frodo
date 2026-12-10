@@ -322,9 +322,6 @@ func SearchSources(ctx context.Context, db *sql.DB, lexKey LexKey) (map[Source][
 		args = append(args, lexKey.Pos)
 		args = append(args, keyArgs...)
 		args = append(args, PosUnkn)
-	} else {
-		where = append(where, keyWhere...)
-		args = append(args, keyArgs...)
 	}
 
 	query := `
