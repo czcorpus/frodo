@@ -247,9 +247,11 @@ func GenerateLexSearchTable(ctx context.Context, tx *sql.Tx, corpname string) er
 // GenerateLexSuggestionsTable fills lex_suggestions (used for typo suggestions)
 // with distinct lemmas of lex_dictionary
 func GenerateLexSuggestionsTable(ctx context.Context, tx *sql.Tx) error {
+	log.Info().Msg("Cleaning old data...")
 	if _, err := tx.ExecContext(ctx, "DELETE FROM lex_suggestions"); err != nil {
 		return fmt.Errorf("failed to reset lex_suggestions: %w", err)
 	}
+	log.Info().Msg("Filling suggestions terms...")
 	if _, err := tx.ExecContext(ctx, "INSERT INTO lex_suggestions (lemma) SELECT DISTINCT lemma FROM lex_dictionary"); err != nil {
 		return fmt.Errorf("failed to fill lex_suggestions: %w", err)
 	}
