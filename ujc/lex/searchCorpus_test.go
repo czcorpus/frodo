@@ -75,6 +75,36 @@ func TestCorpusLexKey(t *testing.T) {
 	assert.Equal(t, LexKey{Lemma: "dělat", Pos: "V", Aspect: "I"}, corpusLexKey("dělat", dictionary.Lemma{PoS: "V", TagKey: "V-----------I--"}))
 }
 
+func TestAttachCorpusSource(t *testing.T) {
+	item := LexItem{Sources: map[Source][]LexID{}}
+	sublemmas := []dictionary.Sublemma{{Value: "žluto"}}
+	found := []dictionary.Lemma{
+		{Lemma: "žluto", PoS: "D", TagKey: "D--------------", Sublemmas: sublemmas},
+		{Lemma: "žluto", PoS: "N", TagKey: "N-N------------", Sublemmas: sublemmas},
+		{Lemma: "žluto", PoS: "D", TagKey: "D-------1------", Sublemmas: sublemmas},
+	}
+	entry := mergeCorpusEntries("žluto", "", found)
+	attachCorpusSource(&item, entry, found)
+	assert.Equal(t, []LexID{
+		{Key: LexKey{Lemma: "žluto", Pos: "D"}},
+		{Key: LexKey{Lemma: "žluto", Pos: "N", Gender: "N"}},
+	}, item.Sources[SourceCorpus])
+
+	// entries without specifier use the specifier of the merged entry
+	item = LexItem{Sources: map[Source][]LexID{}}
+	found = []dictionary.Lemma{{Lemma: "pes", PoS: "N", TagKey: "N--------------", Sublemmas: []dictionary.Sublemma{{Value: "pes"}}}}
+	entry = mergeCorpusEntries("pes", "N", found)
+	setTagKeySpecifier(entry, "M")
+	attachCorpusSource(&item, entry, found)
+	assert.Equal(t, []LexID{{Key: LexKey{Lemma: "pes", Pos: "N", Gender: "M"}}}, item.Sources[SourceCorpus])
+
+	// merged entry is used without found entries (multi-word terms)
+	item = LexItem{Sources: map[Source][]LexID{}}
+	entry = &dictionary.Lemma{PoS: "A N", Sublemmas: []dictionary.Sublemma{{Value: "modrá velryba"}}}
+	attachCorpusSource(&item, entry, nil)
+	assert.Equal(t, []LexID{{Key: LexKey{Lemma: "modrá velryba", Pos: "A N"}}}, item.Sources[SourceCorpus])
+}
+
 func TestMergeTagKeyVariants(t *testing.T) {
 	ans := mergeTagKeyVariants([]dictionary.Lemma{
 		{
