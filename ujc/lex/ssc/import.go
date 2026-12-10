@@ -56,8 +56,25 @@ type importDataChunk struct {
 
 // expandParentheses expands optional parts of a lemma written in parentheses,
 // e.g. "blondýn(k)a" -> ["blondýna", "blondýnka"]. Multiple optional parts
-// produce all combinations. Lemmas without parentheses are returned unchanged.
+// produce all combinations. Whitespace of the expanded lemmas is normalized,
+// so omitted optional words leave no extra spaces, e.g. "hýbat (se)" -> ["hýbat", "hýbat se"].
+// Lemmas without parentheses are returned unchanged.
 func expandParentheses(value string) ([]string, error) {
+	if !strings.ContainsAny(value, "()") {
+		return []string{value}, nil
+	}
+	ans, err := expandParts(value)
+	if err != nil {
+		return nil, err
+	}
+	for i, v := range ans {
+		ans[i] = strings.Join(strings.Fields(v), " ")
+	}
+	return ans, nil
+}
+
+// expandParts expands parentheses of the value recursively, see expandParentheses
+func expandParts(value string) ([]string, error) {
 	start := strings.IndexRune(value, '(')
 	end := strings.IndexRune(value, ')')
 	if start == -1 && end == -1 {
@@ -70,7 +87,7 @@ func expandParentheses(value string) ([]string, error) {
 	if strings.ContainsRune(optional, '(') {
 		return nil, fmt.Errorf("nested parentheses in %q", value)
 	}
-	rest, err := expandParentheses(value[end+1:])
+	rest, err := expandParts(value[end+1:])
 	if err != nil {
 		return nil, err
 	}

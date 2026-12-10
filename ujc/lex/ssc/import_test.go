@@ -35,6 +35,18 @@ func TestExpandParentheses(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"b", "bc", "ab", "abc"}, ans)
 
+	ans, err = expandParentheses("hýbat (se)")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"hýbat", "hýbat se"}, ans)
+
+	ans, err = expandParentheses("dát (si) pozor")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"dát pozor", "dát si pozor"}, ans)
+
+	ans, err = expandParentheses("(se) hýbat")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"hýbat", "se hýbat"}, ans)
+
 	_, err = expandParentheses("blondýn(ka")
 	assert.Error(t, err)
 	_, err = expandParentheses("a((b))")
