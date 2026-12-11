@@ -44,6 +44,7 @@ const (
 	cmdActionTest           cmdAction = "test"
 	cmdActionTestSave       cmdAction = "test-save"
 	cmdActionUnreachable    cmdAction = "unreachable"
+	cmdActionValidate       cmdAction = "validate"
 )
 
 // Import subcommand flags
@@ -273,7 +274,7 @@ func runGenerateLexSearchTable(args generateSearchArgs) {
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable, cmdActionValidate)
 		os.Exit(1)
 	}
 
@@ -415,9 +416,23 @@ func main() {
 			os.Exit(1)
 		}
 
+	case cmdActionValidate:
+		if len(os.Args) < 3 {
+			fmt.Fprintf(os.Stderr, "Usage: %s %s <config>\n", os.Args[0], cmdActionValidate)
+			os.Exit(1)
+		}
+		valid, err := runValidation(os.Args[2])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "validation failed: %v\n", err)
+			os.Exit(1)
+		}
+		if !valid {
+			os.Exit(1)
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", os.Args[1])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable, cmdActionValidate)
 		os.Exit(1)
 	}
 }
