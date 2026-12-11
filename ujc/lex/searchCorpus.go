@@ -670,10 +670,33 @@ func asReflexiveVerb(entry dictionary.Lemma) dictionary.Lemma {
 	return entry
 }
 
-// attachCorpusSource adds the corpus entry as a source of the lex item
-func attachCorpusSource(item *LexItem, entry *dictionary.Lemma) {
+// corpusSourceIDs creates unique source IDs of corpus entries found for the sublemma,
+// entries without specifier get the specifier of the merged entry
+func corpusSourceIDs(sublemma, specifier string, found []dictionary.Lemma) []LexID {
+	ids := make([]LexID, 0, len(found))
+	for _, entry := range found {
+		if tagKeyToSpecifier(entry) == "" {
+			setTagKeySpecifier(&entry, specifier)
+		}
+		key := corpusLexKey(sublemma, entry)
+		if !slices.ContainsFunc(ids, func(id LexID) bool { return id.Key == key }) {
+			ids = append(ids, LexID{Key: key})
+		}
+	}
+	return ids
+}
+
+// attachCorpusSource adds the corpus entry as a source of the lex item, sources
+// reflect the entries originally found in corpus (merged into the entry),
+// the merged entry itself is used if they are not available (multi-word terms)
+func attachCorpusSource(item *LexItem, entry *dictionary.Lemma, found []dictionary.Lemma) {
 	keyEntry := asReflexiveVerb(*entry)
-	item.Sources[SourceCorpus] = []LexID{{Key: corpusLexKey(entry.Sublemmas[0].Value, keyEntry)}}
+	sublemma := entry.Sublemmas[0].Value
+	if len(found) > 0 {
+		item.Sources[SourceCorpus] = corpusSourceIDs(sublemma, tagKeyToSpecifier(*entry), found)
+	} else {
+		item.Sources[SourceCorpus] = []LexID{{Key: corpusLexKey(sublemma, keyEntry)}}
+	}
 	// use corpus PoS if pos source is unknown,
 	// merged multi-word PoS (e.g. "N A") is not meaningful
 	if item.PosSource == SourceEmpty && !strings.Contains(keyEntry.PoS, " ") {

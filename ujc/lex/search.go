@@ -259,13 +259,14 @@ func (actions *Actions) matchCorpusEntries(
 
 	variants := make([]dictionary.Lemma, 0, len(lexItems))
 	for i, item := range lexItems {
-		entry, err := actions.findCorpusEntry(ctx, corpus, item, lemmatizedItems[i], dictMatches[corpus.ID][i])
+		match := dictMatches[corpus.ID][i]
+		entry, err := actions.findCorpusEntry(ctx, corpus, item, lemmatizedItems[i], match)
 		if err != nil {
 			return nil, err
 		}
 
 		if entry.ID == entryOriginCorpus {
-			attachCorpusSource(&item, entry)
+			attachCorpusSource(&item, entry, match.Entries)
 		}
 		entry.ID = entryID(entry.ID, i)
 		if item.Key.Lemma == searchedLemma {
@@ -330,12 +331,22 @@ func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus co
 				continue
 			}
 
-			// add candidate as new variant
-			variant, err := actions.newCorpusOnlyVariant(ctx, corpus, candidate, len(result))
+			newVariant, err := actions.newCorpusOnlyVariant(ctx, corpus, candidate, len(result))
 			if err != nil {
 				return nil, err
 			}
-			result = append(result, variant)
+			if variantExtra, ok := variant.ExtraData.(LexExtraData); ok {
+				newExtra := newVariant.ExtraData.(LexExtraData)
+				for source, ids := range variantExtra.Variant.Sources {
+					if source == SourceCorpus {
+						continue
+					}
+					newExtra.Variant.Sources[source] = append(newExtra.Variant.Sources[source], ids...)
+				}
+				newVariant.ExtraData = newExtra
+			}
+
+			result = append(result, newVariant)
 		}
 	}
 	return result, nil

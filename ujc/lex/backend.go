@@ -121,6 +121,9 @@ CREATE TABLE lex_suggestions (
 	INDEX idx_lex_suggestions_search_key (search_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;`
 
+// lex_search maps lexicon terms to their corpus lemma and sublemma, so a term
+// is found even if the searched word differs from it (lexicon and corpus
+// lemmas may differ). Built from lex_dictionary by `lex generate-search`.
 var searchTable = `
 CREATE TABLE lex_search (
 	term TEXT NOT NULL,
@@ -304,17 +307,22 @@ func SearchSources(ctx context.Context, db *sql.DB, lexKey LexKey) (map[Source][
 	// if lexItem.Pos is 'X', do not filter by pos (accept any pos)
 	where := []string{"lemma = ?"}
 	args := []any{lexKey.Lemma}
-	if lexKey.Pos == PosDTIJCR {
-		where = append(where, "pos IN (?, ?, ?, ?, ?, ?, ?, ?)")
-		args = append(args, PosDTIJ, PosAdv, PosPart, PosInter, PosConj, PosNum, PosPrep, PosUnkn)
-	} else if lexKey.Pos != PosUnkn {
-		where = append(where, "pos IN (?, ?)")
-		args = append(args, lexKey.Pos, PosUnkn)
-	}
-
 	keyWhere, keyArgs := lexKeyConditions(lexKey)
-	where = append(where, keyWhere...)
-	args = append(args, keyArgs...)
+	keyCond := "1=1"
+	if len(keyWhere) > 0 {
+		keyCond = strings.Join(keyWhere, " AND ")
+	}
+	if lexKey.Pos == PosDTIJCR {
+		where = append(where, "((pos IN (?, ?, ?, ?, ?, ?, ?) AND "+keyCond+") OR pos = ?)")
+		args = append(args, PosDTIJ, PosAdv, PosPart, PosInter, PosConj, PosNum, PosPrep)
+		args = append(args, keyArgs...)
+		args = append(args, PosUnkn)
+	} else if lexKey.Pos != PosUnkn {
+		where = append(where, "((pos = ? AND "+keyCond+") OR pos = ?)")
+		args = append(args, lexKey.Pos)
+		args = append(args, keyArgs...)
+		args = append(args, PosUnkn)
+	}
 
 	query := `
 		SELECT source, JSON_ARRAYAGG(JSON_OBJECT('id', external_id, 'parentId', external_parent_id, 'groupId', COALESCE(group_id, ''), 'groupOrder', group_order, 'homonym', homonym, 'key', JSON_OBJECT('pos', pos, 'gender', COALESCE(gender, ''), 'aspect', COALESCE(aspect, ''), 'uninflected', uninflected, 'plurality', plurality)) ORDER BY homonym) AS idents

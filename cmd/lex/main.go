@@ -40,8 +40,11 @@ const (
 	cmdActionImport         cmdAction = "import"
 	cmdActionUpdate         cmdAction = "update"
 	cmdActionGenerateSearch cmdAction = "generate-search"
+	cmdActionGenerateSugg   cmdAction = "generate-suggestions"
 	cmdActionTest           cmdAction = "test"
 	cmdActionTestSave       cmdAction = "test-save"
+	cmdActionUnreachable    cmdAction = "unreachable"
+	cmdActionValidate       cmdAction = "validate"
 )
 
 // Import subcommand flags
@@ -50,6 +53,8 @@ type importArgs struct {
 	inputFile   string
 	serviceType string
 	dryRun      bool
+	expand      bool
+	strip       bool
 }
 
 // Update subcommand flags
@@ -191,7 +196,7 @@ func runSscImport(args importArgs) {
 	}
 
 	log.Info().Msg("Reading SSC data from TSV file")
-	data, err := ssc.ReadTSV(ctx, args.inputFile)
+	data, err := ssc.ReadTSV(ctx, args.inputFile, args.strip, args.expand)
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed to import data")
 	}
@@ -216,6 +221,29 @@ func runSscUpdate(args updateArgs) error {
 	fmt.Printf("Running SSC update: targetID=%s, force=%v\n", args.targetID, args.force)
 	// TODO: implement update logic
 	return nil
+}
+
+func runGenerateLexSuggestionsTable(configPath string) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	conf := cnf.LoadConfig(configPath)
+	db, err := mysql.OpenDB(*conf.LiveAttrs.DB)
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	if err := general.GenerateLexSuggestionsTable(ctx, tx); err != nil {
+		tx.Rollback()
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	if err := tx.Commit(); err != nil {
+		log.Fatal().Err(err).Msg("failed to generate lex_suggestions table data")
+	}
+	log.Info().Msg("...DONE")
 }
 
 func runGenerateLexSearchTable(args generateSearchArgs) {
@@ -246,7 +274,7 @@ func runGenerateLexSearchTable(args generateSearchArgs) {
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "Usage: %s <command> [options]\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionTest, cmdActionTestSave)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable, cmdActionValidate)
 		os.Exit(1)
 	}
 
@@ -256,11 +284,14 @@ func main() {
 	generateSearchCmd := flag.NewFlagSet(string(cmdActionGenerateSearch), flag.ExitOnError)
 	testCmd := flag.NewFlagSet(string(cmdActionTest), flag.ExitOnError)
 	saveCmd := flag.NewFlagSet(string(cmdActionTestSave), flag.ExitOnError)
+	unreachableCmd := flag.NewFlagSet(string(cmdActionUnreachable), flag.ExitOnError)
 
 	// Define flags for import subcommand
 	var importOpts importArgs
 	importCmd.StringVar(&importOpts.serviceType, "service", "", "type of service data to import (required)")
 	importCmd.BoolVar(&importOpts.dryRun, "dry-run", false, "perform a dry run without making changes")
+	importCmd.BoolVar(&importOpts.expand, "expand", false, "expand lemmas with optional parts in parentheses, e.g. blondýn(k)a -> blondýna, blondýnka (ssc only)")
+	importCmd.BoolVar(&importOpts.strip, "strip", false, "strip leading/trailing ~ and * from lemmas (ssc only)")
 
 	// Define flags for update subcommand
 	var updateOpts updateArgs
@@ -279,6 +310,12 @@ func main() {
 
 	// Define flags for save variant subcommand
 	var saveOpts saveArgs
+
+	// Define flags for unreachable subcommand
+	var unreachableOpts unreachableArgs
+	unreachableCmd.StringVar(&unreachableOpts.outDir, "out", ".", "directory for the result TSV files")
+	unreachableCmd.IntVar(&unreachableOpts.workers, "workers", 8, "number of parallel workers")
+	unreachableCmd.IntVar(&unreachableOpts.limit, "limit", 0, "analyze only first N lemmas (for testing)")
 
 	// Parse based on subcommand
 	switch cmdAction(os.Args[1]) {
@@ -335,6 +372,13 @@ func main() {
 		generateSearchOpts.configPath = generateSearchCmd.Arg(0)
 		runGenerateLexSearchTable(generateSearchOpts)
 
+	case cmdActionGenerateSugg:
+		if len(os.Args) < 3 {
+			fmt.Fprintf(os.Stderr, "Usage: %s %s <config>\n", os.Args[0], cmdActionGenerateSugg)
+			os.Exit(1)
+		}
+		runGenerateLexSuggestionsTable(os.Args[2])
+
 	case cmdActionTest:
 		if err := testCmd.Parse(os.Args[2:]); err != nil {
 			os.Exit(1)
@@ -358,9 +402,37 @@ func main() {
 			os.Exit(1)
 		}
 
+	case cmdActionUnreachable:
+		if err := unreachableCmd.Parse(os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		unreachableOpts.configPath = unreachableCmd.Arg(0)
+		if unreachableOpts.configPath == "" {
+			fmt.Fprintf(os.Stderr, "Usage: %s %s [options] <config>\n", os.Args[0], cmdActionUnreachable)
+			os.Exit(1)
+		}
+		if err := runUnreachableAnalysis(unreachableOpts); err != nil {
+			fmt.Fprintf(os.Stderr, "analysis failed: %v\n", err)
+			os.Exit(1)
+		}
+
+	case cmdActionValidate:
+		if len(os.Args) < 3 {
+			fmt.Fprintf(os.Stderr, "Usage: %s %s <config>\n", os.Args[0], cmdActionValidate)
+			os.Exit(1)
+		}
+		valid, err := runValidation(os.Args[2])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "validation failed: %v\n", err)
+			os.Exit(1)
+		}
+		if !valid {
+			os.Exit(1)
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", os.Args[1])
-		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionTest, cmdActionTestSave)
+		fmt.Fprintf(os.Stderr, "Commands: %s, %s, %s, %s, %s, %s, %s, %s\n", cmdActionImport, cmdActionUpdate, cmdActionGenerateSearch, cmdActionGenerateSugg, cmdActionTest, cmdActionTestSave, cmdActionUnreachable, cmdActionValidate)
 		os.Exit(1)
 	}
 }
