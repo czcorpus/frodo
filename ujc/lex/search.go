@@ -86,14 +86,17 @@ func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string)
 		return LexDictResponse{}, err
 	}
 
-	// remove found variants from suggestions
-	foundLemmas := make(map[string]struct{}, len(lexItems))
+	// remove found variants and duplicates from suggestions
+	seen := make(map[string]struct{}, len(lexItems)+len(suggestions))
 	for _, item := range lexItems {
-		foundLemmas[item.Key.Lemma] = struct{}{}
+		seen[item.Key.Lemma] = struct{}{}
 	}
 	suggestions = collections.SliceFilter(suggestions, func(v string, i int) bool {
-		_, found := foundLemmas[v]
-		return !found
+		if _, found := seen[v]; found {
+			return false
+		}
+		seen[v] = struct{}{}
+		return true
 	})
 
 	return LexDictResponse{Matches: variants, Suggestions: suggestions}, nil
