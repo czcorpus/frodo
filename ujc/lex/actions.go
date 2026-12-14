@@ -78,7 +78,8 @@ type Actions struct {
 // SearchWord godoc
 // @Summary      Search a term in the lexicon and corresponding corpus
 // @Description  Searches the term (including its "se"/"si" variants) in the lexicon sources,
-// @Description  resolves all variants of the found entry and joins them with corpus data
+// @Description  resolves all variants of the found entry (including variants of proxy lemmas
+// @Description  of archaic entries) and joins them with corpus data
 // @Description  (frequencies, forms, sublemmas). Corpus-only sublemma variants of the found
 // @Description  lemmas are appended only if explicitly searched (the term is their sublemma or form).
 // @Description  Additional lexicon candidates and typo corrections are returned as suggestions.

@@ -33,9 +33,9 @@ const (
 	entryOriginCorpus = "corp"
 	entryOriginLex    = "lex"
 
-	// corpus-only variants are a special group,
+	// deferred variants (corpus-only and archaic) are a special group,
 	// set to something high, but different than other variants
-	corpusOnlyGroup = 999
+	deferredGroup = 999
 
 	// tag positions of gender and aspect, the corpus dictionary must be
 	// generated with a tag key containing them (e.g. {"N": [1, 3], "V": [1, 13]})
@@ -451,7 +451,8 @@ func (actions *Actions) newCorpusOnlyVariant(ctx context.Context, corpus corpusR
 			PosSource:     SourceCorpus,
 			VariantSource: SourceCorpus,
 			Sources:       map[Source][]LexID{SourceCorpus: {{Key: key}}},
-			Group:         corpusOnlyGroup,
+			Group:         deferredGroup,
+			IsDeferred:    true,
 		},
 		CQL:   cql,
 		Trace: trace,

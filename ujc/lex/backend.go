@@ -104,6 +104,10 @@ CREATE TABLE lex_dictionary (
 	external_id TEXT NOT NULL,
 	external_parent_id TEXT,
 
+	-- proxy_lemma links a record of a secondary (e.g. archaic) dictionary to a current lemma,
+	-- variants of the proxy lemma are joined to the record's variants (see SearchProxyLemmas)
+	proxy_lemma VARCHAR(100),
+
 	INDEX idx_lex_dictionary_lemma_source_group_id (lemma, source, group_id),
 	INDEX idx_lex_dictionary_lemma_pos_source (lemma, pos, source),
 	INDEX idx_lex_dictionary_lemma_source (lemma, source)
@@ -266,6 +270,51 @@ func SearchVariants(ctx context.Context, db *sql.DB, lemmatizedTerm LemmatizedTe
 		return nil, fmt.Errorf("failed to read variants: %w", err)
 	}
 	return data, nil
+}
+
+// SearchProxyLemmas finds proxy lemmas of the variants, a proxy lemma is searched
+// in records of the variant's lemma in its variant source. The result maps indexes
+// of the variants to their proxy lemmas, variants without proxy lemma are missing.
+func SearchProxyLemmas(ctx context.Context, db *sql.DB, variants []LexItem) (map[int][]string, error) {
+	result := make(map[int][]string)
+	if len(variants) == 0 {
+		return result, nil
+	}
+	where := make([]string, len(variants))
+	args := make([]any, 0, len(variants)*2)
+	for i, variant := range variants {
+		where[i] = "(lemma = ? AND source = ?)"
+		args = append(args, variant.Key.Lemma, variant.VariantSource)
+	}
+	rows, err := db.QueryContext(
+		ctx,
+		"SELECT DISTINCT lemma, source, proxy_lemma "+
+			"FROM lex_dictionary "+
+			"WHERE proxy_lemma IS NOT NULL AND ("+strings.Join(where, " OR ")+") "+
+			"ORDER BY proxy_lemma",
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search proxy lemmas: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var lemma, proxyLemma string
+		var source Source
+		if err := rows.Scan(&lemma, &source, &proxyLemma); err != nil {
+			return nil, fmt.Errorf("failed to scan proxy lemma: %w", err)
+		}
+		for i, variant := range variants {
+			if variant.Key.Lemma == lemma && variant.VariantSource == source && !slices.Contains(result[i], proxyLemma) {
+				result[i] = append(result[i], proxyLemma)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read proxy lemmas: %w", err)
+	}
+	return result, nil
 }
 
 // lexKeyConditions creates WHERE conditions matching gender, aspect, uninflected and plurality

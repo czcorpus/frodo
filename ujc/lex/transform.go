@@ -113,12 +113,16 @@ func SortVariants(ctx context.Context, env TransformEnv, variants []LexItem) ([]
 // ResolveGroups assigns groups to variants, variants with the same PoS (see groupPos),
 // gender and aspect belong to the same group regardless of their source and reflexive
 // particle (e.g. "čurák" and "čůrák", "bloknout" and "bloknout se"). Groups are numbered
-// by the order of their first variant. Corpus-only variants have their own group
-// (see corpusOnlyGroup), variants without lexicon source data are left without group (0).
+// by the order of their first variant. Deferred variants have their own group
+// (see deferredGroup), variants without lexicon source data are left without group (0).
 func ResolveGroups(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
 	type groupKey struct{ pos, gender, aspect string }
 	groupIDs := make(map[groupKey]int)
 	for i, variant := range variants {
+		if variant.IsDeferred {
+			variants[i].Group = deferredGroup
+			continue
+		}
 		if !hasLexiconSource(variant) {
 			variants[i].Group = 0
 			continue

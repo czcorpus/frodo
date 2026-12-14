@@ -73,9 +73,13 @@ func variantSourceID(item LexItem) LexID {
 	return LexID{}
 }
 
-// sortVariants sorts variants by PoS, group order in their variant source, lemma and homonym number
+// sortVariants sorts variants by PoS, group order in their variant source, lemma and homonym number,
+// deferred variants come last
 func sortVariants(data []LexItem) []LexItem {
 	sort.SliceStable(data, func(i, j int) bool {
+		if data[i].IsDeferred != data[j].IsDeferred {
+			return !data[i].IsDeferred
+		}
 		if data[i].Key.Pos != data[j].Key.Pos {
 			return posSort(data[i].Key, data[j].Key)
 		}

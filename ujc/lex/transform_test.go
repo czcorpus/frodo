@@ -36,6 +36,18 @@ func TestSortVariantsMixedSources(t *testing.T) {
 	assert.Equal(t, "smát se", sorted[1].Key.Lemma)
 }
 
+func TestSortVariantsDeferredLast(t *testing.T) {
+	variants := []LexItem{
+		{Key: LexKey{Lemma: "transfusní", Pos: PosAdj}, VariantSource: "test", IsDeferred: true},
+		{Key: LexKey{Lemma: "transfuzní", Pos: PosAdj}, VariantSource: SourceIJP},
+		{Key: LexKey{Lemma: "transfúzní", Pos: PosAdj}, VariantSource: SourceIJP},
+	}
+	sorted := sortVariants(variants)
+	assert.Equal(t, "transfuzní", sorted[0].Key.Lemma)
+	assert.Equal(t, "transfúzní", sorted[1].Key.Lemma)
+	assert.Equal(t, "transfusní", sorted[2].Key.Lemma)
+}
+
 func TestResolveGroups(t *testing.T) {
 	assc := map[Source][]LexID{SourceASSC: {{ID: "1"}}}
 	ijp := map[Source][]LexID{SourceIJP: {{ID: "2"}}}
@@ -56,6 +68,8 @@ func TestResolveGroups(t *testing.T) {
 		// corpus data are not lexicon data
 		{Key: LexKey{Lemma: "čurák", Pos: PosNoun, Gender: GenderMascInan}, Sources: map[Source][]LexID{SourceCorpus: {{}}}},
 		{Key: LexKey{Lemma: "smích", Pos: PosNoun, Gender: GenderMascInan}},
+		// deferred variants have their own group, regardless of their PoS
+		{Key: LexKey{Lemma: "čůrák", Pos: PosNoun, Gender: GenderMascInan}, Sources: ijp, IsDeferred: true},
 	}
 	result, err := ResolveGroups(context.Background(), TransformEnv{}, variants)
 	assert.NoError(t, err)
@@ -63,7 +77,7 @@ func TestResolveGroups(t *testing.T) {
 	for i, v := range result {
 		groups[i] = v.Group
 	}
-	assert.Equal(t, []int{1, 2, 1, 3, 3, 3, 4, 4, 5, 0, 0}, groups)
+	assert.Equal(t, []int{1, 2, 1, 3, 3, 3, 4, 4, 5, 0, 0, deferredGroup}, groups)
 }
 
 func TestIJPRemoveUninflectedPerItem(t *testing.T) {
