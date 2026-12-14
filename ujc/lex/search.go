@@ -30,7 +30,7 @@ import (
 //  1. find lexicon candidates for the term (and its "se"/"si" variants) + typo suggestions
 //  2. resolve lex items (variants) of the main candidate, including their source data
 //  3. join each lex item with corpus data
-//  4. append corpus-only sublemma variants
+//  4. append corpus-only sublemma variants explicitly searched by the user
 //
 // If no lexicon candidate is found, only corpus entries matching the term are returned.
 func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string) (LexDictResponse, error) {
@@ -81,7 +81,7 @@ func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string)
 		return LexDictResponse{}, err
 	}
 
-	variants, err = actions.addCorpusSublemmaVariants(ctx, corpus, variants)
+	variants, err = actions.addCorpusSublemmaVariants(ctx, corpus, searchTerm, variants)
 	if err != nil {
 		return LexDictResponse{}, err
 	}
@@ -286,7 +286,27 @@ func (actions *Actions) matchCorpusEntries(
 	return variants, nil
 }
 
-func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus corpusRef, variants []dictionary.Lemma) ([]dictionary.Lemma, error) {
+// isSearchedSublemma tests whether the user explicitly searched for the corpus entry
+// (with a single sublemma), i.e. the searched term (without reflexive particle)
+// is its sublemma or a form of the sublemma
+func isSearchedSublemma(entry dictionary.Lemma, searchTerm string) bool {
+	if len(entry.Sublemmas) == 0 {
+		return false
+	}
+	term, _ := splitReflexive(searchTerm)
+	sublemma := entry.Sublemmas[0].Value
+	if strings.EqualFold(sublemma, term) {
+		return true
+	}
+	return slices.ContainsFunc(entry.Forms, func(f dictionary.Form) bool {
+		return f.Sublemma == sublemma && strings.EqualFold(f.Value, term)
+	})
+}
+
+// addCorpusSublemmaVariants appends corpus-only variants which share lemma with some
+// of the variants but have a different sublemma. Such a variant is added only
+// if the user explicitly searched for it (see isSearchedSublemma).
+func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus corpusRef, searchTerm string, variants []dictionary.Lemma) ([]dictionary.Lemma, error) {
 	result := make([]dictionary.Lemma, 0, len(variants))
 	result = append(result, variants...)
 
@@ -311,6 +331,10 @@ func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus co
 		}
 		for _, candidate := range otherVariants {
 			if len(candidate.Sublemmas) == 0 {
+				continue
+			}
+			// only corpus variants explicitly searched by the user are added
+			if !isSearchedSublemma(candidate, searchTerm) {
 				continue
 			}
 			newSublemma := candidate.Sublemmas[0].Value

@@ -17,6 +17,7 @@
 package lex
 
 import (
+	"frodo/dictionary"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,4 +47,24 @@ func TestSearchedLexTerm(t *testing.T) {
 	// inflected form, candidate is the lemma
 	assert.Equal(t, "pes", searchedLexTerm("pes", "psa"))
 	assert.Equal(t, "smát se", searchedLexTerm("smát", "smál se"))
+}
+
+func TestIsSearchedSublemma(t *testing.T) {
+	entry := dictionary.Lemma{
+		Lemma:     "rekursivní",
+		Sublemmas: []dictionary.Sublemma{{Value: "rekurzivní"}},
+		Forms: []dictionary.Form{
+			{Value: "rekurzivního", Sublemma: "rekurzivní"},
+			{Value: "rekursivního", Sublemma: ""},
+		},
+	}
+	assert.True(t, isSearchedSublemma(entry, "rekurzivní"))
+	assert.True(t, isSearchedSublemma(entry, "Rekurzivní"))
+	assert.True(t, isSearchedSublemma(entry, "rekurzivního"))
+	assert.False(t, isSearchedSublemma(entry, "rekursivní"))
+	assert.False(t, isSearchedSublemma(entry, "rekursivního"))
+	assert.False(t, isSearchedSublemma(dictionary.Lemma{Lemma: "rekursivní"}, "rekursivní"))
+
+	verb := dictionary.Lemma{Lemma: "smát", Sublemmas: []dictionary.Sublemma{{Value: "smát"}}}
+	assert.True(t, isSearchedSublemma(verb, "smát se"))
 }
