@@ -42,7 +42,7 @@ var preSourceTransforms = []LexTransform{
 // transformations applied after source data are joined to the variants
 var postSourceTransforms = []LexTransform{
 	DTIJCR__ResolvePos,
-	IJP__C_Is_NAP,
+	IJP__CompatiblePos,
 	IJP__RemoveUninflected,
 	IJP__ResolveVariantKey,
 	SortVariants,
@@ -206,20 +206,77 @@ func DTIJCR__ResolvePos(ctx context.Context, env TransformEnv, variants []LexIte
 	return variants, nil
 }
 
-// IJP__C_Is_NAP joins C and N|A|P items of IJP and other sources,
-// the variant source of each item decides the direction
-func IJP__C_Is_NAP(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
+// ijpCompatiblePosGroups lists groups of PoS which are not reliably distinguished
+// in IJP, any two PoS of the same group can be joined (see IJP__CompatiblePos),
+// e.g. "tisíc" (C in ASSČ, N in IJP), "jeden" (C/P) or "bůhvíjaký" (A/P).
+// N and A are not joined with each other.
+var ijpCompatiblePosGroups = [][]string{
+	{PosNum, PosPron, PosNoun}, // CPN
+	{PosNum, PosPron, PosAdj},  // CPA
+}
+
+// ijpCompatiblePos returns PoS which can be joined with the given PoS
+// (see ijpCompatiblePosGroups), the order follows the groups definition
+func ijpCompatiblePos(pos string) []string {
+	var result []string
+	for _, group := range ijpCompatiblePosGroups {
+		if !slices.Contains(group, pos) {
+			continue
+		}
+		for _, p := range group {
+			if p != pos && !slices.Contains(result, p) {
+				result = append(result, p)
+			}
+		}
+	}
+	return result
+}
+
+// appendLexIDs appends ids not yet contained in the list (compared by ID)
+func appendLexIDs(ids []LexID, newIDs ...LexID) []LexID {
+	for _, id := range newIDs {
+		if !slices.ContainsFunc(ids, func(v LexID) bool { return v.ID == id.ID }) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// hasOtherSource tests whether sources contain data of any source except the given one
+func hasOtherSource(sources map[Source][]LexID, source Source) bool {
+	for src, ids := range sources {
+		if src != source && len(ids) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// IJP__CompatiblePos joins items of IJP and other sources with PoS of the same
+// compatible group (see ijpCompatiblePosGroups), the variant source of each
+// item decides the direction
+func IJP__CompatiblePos(ctx context.Context, env TransformEnv, variants []LexItem) ([]LexItem, error) {
 	for i, item := range variants {
+		compatiblePos := ijpCompatiblePos(item.Key.Pos)
+		if len(compatiblePos) == 0 {
+			continue
+		}
+
 		// if IJP is higher than used source, there should be no ijp data
 		if sourceHasHigherPriority(env.SourcePriority, SourceIJP, item.VariantSource) {
 			continue
 
 		} else if item.VariantSource == SourceIJP {
-			// join C from other sources to NAP in IJP
-			if item.PosSource == SourceIJP && (item.Key.Pos == PosNoun || item.Key.Pos == PosAdj || item.Key.Pos == PosPron) && len(item.Sources) == 1 {
+			// join other sources to the IJP item, the first compatible PoS found
+			// in other sources is used, so the PoS can be resolved later
+			// (see IJP__ResolveVariantKey)
+			if item.PosSource != SourceIJP || len(item.Sources) != 1 {
+				continue
+			}
+			for _, pos := range compatiblePos {
 				search := LexKey{
 					Lemma:       item.Key.Lemma,
-					Pos:         PosNum,
+					Pos:         pos,
 					Gender:      GenderUnknown,
 					Aspect:      AspectUnknown,
 					Uninflected: UninflectedFalse,
@@ -227,34 +284,41 @@ func IJP__C_Is_NAP(ctx context.Context, env TransformEnv, variants []LexItem) ([
 				}
 				sources, err := SearchSources(ctx, env.DB, search)
 				if err != nil {
-					return nil, fmt.Errorf("failed to search C for N|A|P in IJP: %w", err)
+					return nil, fmt.Errorf("failed to search %s for %s in IJP: %w", pos, item.Key.Pos, err)
 				}
-				if len(sources) > 0 {
+				if hasOtherSource(sources, SourceIJP) {
 					sources[SourceIJP] = item.Sources[SourceIJP]
 					variants[i].Sources = sources
+					break
 				}
 			}
 
 		} else {
-			// join NAP from IJP to C in used source
-			if !item.HasSource(SourceIJP) && item.Key.Pos == PosNum && item.Key.Uninflected == UninflectedFalse {
-				for _, pos := range []string{PosNoun, PosAdj, PosPron} {
-					search := LexKey{
-						Lemma:       item.Key.Lemma,
-						Pos:         pos,
-						Gender:      GenderUnknown,
-						Aspect:      AspectUnknown,
-						Uninflected: UninflectedFalse,
-						Plurality:   PluralityUnknown,
-					}
-					ids, err := SearchLexItemID(ctx, env.DB, search, SourceIJP)
-					if err != nil {
-						return nil, fmt.Errorf("failed to join N|A|P to C in IJP: %w", err)
-					}
-					if len(ids) != 0 {
-						variants[i].Sources[SourceIJP] = ids
-					}
+			// join IJP items of all compatible PoS to the item of used source
+			if item.HasSource(SourceIJP) || item.Key.Uninflected != UninflectedFalse {
+				continue
+			}
+			var ijpIDs []LexID
+			for _, pos := range compatiblePos {
+				search := LexKey{
+					Lemma:       item.Key.Lemma,
+					Pos:         pos,
+					Gender:      GenderUnknown,
+					Aspect:      AspectUnknown,
+					Uninflected: UninflectedFalse,
+					Plurality:   PluralityUnknown,
 				}
+				ids, err := SearchLexItemID(ctx, env.DB, search, SourceIJP)
+				if err != nil {
+					return nil, fmt.Errorf("failed to join %s in IJP to %s: %w", pos, item.Key.Pos, err)
+				}
+				ijpIDs = appendLexIDs(ijpIDs, ids...)
+			}
+			if len(ijpIDs) > 0 {
+				if variants[i].Sources == nil {
+					variants[i].Sources = make(map[Source][]LexID)
+				}
+				variants[i].Sources[SourceIJP] = ijpIDs
 			}
 		}
 	}

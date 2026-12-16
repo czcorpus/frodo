@@ -96,3 +96,27 @@ func TestIJPRemoveUninflectedPerItem(t *testing.T) {
 	// items of IJP keep their source data
 	assert.True(t, result[1].HasSource(SourceIJP))
 }
+
+func TestIJPCompatiblePos(t *testing.T) {
+	// CPN and CPA groups
+	assert.Equal(t, []string{PosPron, PosNoun, PosAdj}, ijpCompatiblePos(PosNum))
+	assert.Equal(t, []string{PosNum, PosNoun, PosAdj}, ijpCompatiblePos(PosPron))
+	// N and A are not joined with each other
+	assert.Equal(t, []string{PosNum, PosPron}, ijpCompatiblePos(PosNoun))
+	assert.Equal(t, []string{PosNum, PosPron}, ijpCompatiblePos(PosAdj))
+	assert.Empty(t, ijpCompatiblePos(PosVerb))
+	assert.Empty(t, ijpCompatiblePos(PosDTIJCR))
+}
+
+func TestAppendLexIDs(t *testing.T) {
+	ids := appendLexIDs(nil, LexID{ID: "1"}, LexID{ID: "2"})
+	// ids found under more PoS are not duplicated and earlier ids are kept
+	ids = appendLexIDs(ids, LexID{ID: "2"}, LexID{ID: "3"})
+	assert.Equal(t, []LexID{{ID: "1"}, {ID: "2"}, {ID: "3"}}, ids)
+}
+
+func TestHasOtherSource(t *testing.T) {
+	assert.False(t, hasOtherSource(map[Source][]LexID{SourceIJP: {{ID: "1"}}}, SourceIJP))
+	assert.False(t, hasOtherSource(map[Source][]LexID{SourceIJP: {{ID: "1"}}, SourceASSC: {}}, SourceIJP))
+	assert.True(t, hasOtherSource(map[Source][]LexID{SourceIJP: {{ID: "1"}}, SourceASSC: {{ID: "2"}}}, SourceIJP))
+}
