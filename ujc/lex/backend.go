@@ -104,6 +104,10 @@ CREATE TABLE lex_dictionary (
 	external_id TEXT NOT NULL,
 	external_parent_id TEXT,
 
+	-- proxy_lemma links a record of a secondary (e.g. archaic) dictionary to a current lemma,
+	-- variants of the proxy lemma are joined to the record's variants (see SearchProxyLemmas)
+	proxy_lemma VARCHAR(100),
+
 	INDEX idx_lex_dictionary_lemma_source_group_id (lemma, source, group_id),
 	INDEX idx_lex_dictionary_lemma_pos_source (lemma, pos, source),
 	INDEX idx_lex_dictionary_lemma_source (lemma, source)
@@ -268,6 +272,51 @@ func SearchVariants(ctx context.Context, db *sql.DB, lemmatizedTerm LemmatizedTe
 	return data, nil
 }
 
+// SearchProxyLemmas finds proxy lemmas of the variants, a proxy lemma is searched
+// in records of the variant's lemma in its variant source. The result maps indexes
+// of the variants to their proxy lemmas, variants without proxy lemma are missing.
+func SearchProxyLemmas(ctx context.Context, db *sql.DB, variants []LexItem) (map[int][]string, error) {
+	result := make(map[int][]string)
+	if len(variants) == 0 {
+		return result, nil
+	}
+	where := make([]string, len(variants))
+	args := make([]any, 0, len(variants)*2)
+	for i, variant := range variants {
+		where[i] = "(lemma = ? AND source = ?)"
+		args = append(args, variant.Key.Lemma, variant.VariantSource)
+	}
+	rows, err := db.QueryContext(
+		ctx,
+		"SELECT DISTINCT lemma, source, proxy_lemma "+
+			"FROM lex_dictionary "+
+			"WHERE proxy_lemma IS NOT NULL AND ("+strings.Join(where, " OR ")+") "+
+			"ORDER BY proxy_lemma",
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search proxy lemmas: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var lemma, proxyLemma string
+		var source Source
+		if err := rows.Scan(&lemma, &source, &proxyLemma); err != nil {
+			return nil, fmt.Errorf("failed to scan proxy lemma: %w", err)
+		}
+		for i, variant := range variants {
+			if variant.Key.Lemma == lemma && variant.VariantSource == source && !slices.Contains(result[i], proxyLemma) {
+				result[i] = append(result[i], proxyLemma)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read proxy lemmas: %w", err)
+	}
+	return result, nil
+}
+
 // lexKeyConditions creates WHERE conditions matching gender, aspect, uninflected and plurality
 // of the lex key. Empty gender/aspect is searched as NULL, unknown values match anything
 // and masculine genders also match the unknown masculine gender.
@@ -325,7 +374,7 @@ func SearchSources(ctx context.Context, db *sql.DB, lexKey LexKey) (map[Source][
 	}
 
 	query := `
-		SELECT source, JSON_ARRAYAGG(JSON_OBJECT('id', external_id, 'parentId', external_parent_id, 'groupId', COALESCE(group_id, ''), 'groupOrder', group_order, 'homonym', homonym, 'key', JSON_OBJECT('pos', pos, 'gender', COALESCE(gender, ''), 'aspect', COALESCE(aspect, ''), 'uninflected', uninflected, 'plurality', plurality)) ORDER BY homonym) AS idents
+		SELECT source, JSON_ARRAYAGG(JSON_OBJECT('id', external_id, 'parentId', external_parent_id, 'groupId', COALESCE(group_id, ''), 'groupOrder', group_order, 'homonym', homonym, 'key', JSON_OBJECT('lemma', lemma, 'pos', pos, 'gender', COALESCE(gender, ''), 'aspect', COALESCE(aspect, ''), 'uninflected', uninflected, 'plurality', plurality)) ORDER BY homonym) AS idents
 		FROM lex_dictionary
 		WHERE ` + strings.Join(where, " AND ") + `
 		GROUP BY source
@@ -379,7 +428,7 @@ func SearchLexItemID(ctx context.Context, db *sql.DB, lexKey LexKey, source Sour
 	where = append(where, "source = ?")
 	args = append(args, source)
 
-	query := "SELECT external_id, external_parent_id, group_id, group_order, homonym, pos, gender, aspect, uninflected, plurality FROM lex_dictionary WHERE " + strings.Join(where, " AND ")
+	query := "SELECT external_id, external_parent_id, group_id, group_order, homonym, lemma, pos, gender, aspect, uninflected, plurality FROM lex_dictionary WHERE " + strings.Join(where, " AND ")
 
 	row, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -393,7 +442,7 @@ func SearchLexItemID(ctx context.Context, db *sql.DB, lexKey LexKey, source Sour
 		var externalParentID sql.NullString
 		var groupID sql.NullString
 		var genderArg, aspectArg sql.NullString
-		if err := row.Scan(&lexId.ID, &externalParentID, &groupID, &lexId.GroupOrder, &lexId.Homonym, &lexId.Key.Pos, &genderArg, &aspectArg, &lexId.Key.Uninflected, &lexId.Key.Plurality); err != nil {
+		if err := row.Scan(&lexId.ID, &externalParentID, &groupID, &lexId.GroupOrder, &lexId.Homonym, &lexId.Key.Lemma, &lexId.Key.Pos, &genderArg, &aspectArg, &lexId.Key.Uninflected, &lexId.Key.Plurality); err != nil {
 			return nil, fmt.Errorf("failed to scan the lex id: %w", err)
 		}
 		lexId.ParentID = externalParentID.String

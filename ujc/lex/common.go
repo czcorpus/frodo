@@ -63,6 +63,11 @@ type LexItem struct {
 	VariantSource Source             `json:"variantSource"`
 	Sources       map[Source][]LexID `json:"sources"`
 	Group         int                `json:"group"`
+
+	// IsDeferred marks variants displayed apart from the regular ones (in deferredGroup):
+	// corpus-only variants and archaic variants, i.e. variants of a secondary dictionary
+	// which link current variants by their proxy lemma (see SearchProxyLemmas)
+	IsDeferred bool `json:"isDeferred,omitempty"`
 }
 
 func (li *LexItem) Equal(item *LexItem) bool {

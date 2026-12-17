@@ -28,9 +28,9 @@ import (
 
 // search runs the whole lexicon search pipeline:
 //  1. find lexicon candidates for the term (and its "se"/"si" variants) + typo suggestions
-//  2. resolve lex items (variants) of the main candidate, including their source data
+//  2. resolve lex items (variants) of the main candidate and its proxy lemmas, including their source data
 //  3. join each lex item with corpus data
-//  4. append corpus-only sublemma variants
+//  4. append corpus-only sublemma variants explicitly searched by the user
 //
 // If no lexicon candidate is found, only corpus entries matching the term are returned.
 func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string) (LexDictResponse, error) {
@@ -81,19 +81,22 @@ func (actions *Actions) search(ctx context.Context, corpusId, searchTerm string)
 		return LexDictResponse{}, err
 	}
 
-	variants, err = actions.addCorpusSublemmaVariants(ctx, corpus, variants)
+	variants, err = actions.addCorpusSublemmaVariants(ctx, corpus, searchTerm, variants)
 	if err != nil {
 		return LexDictResponse{}, err
 	}
 
-	// remove found variants from suggestions
-	foundLemmas := make(map[string]struct{}, len(lexItems))
+	// remove found variants and duplicates from suggestions
+	seen := make(map[string]struct{}, len(lexItems)+len(suggestions))
 	for _, item := range lexItems {
-		foundLemmas[item.Key.Lemma] = struct{}{}
+		seen[item.Key.Lemma] = struct{}{}
 	}
 	suggestions = collections.SliceFilter(suggestions, func(v string, i int) bool {
-		_, found := foundLemmas[v]
-		return !found
+		if _, found := seen[v]; found {
+			return false
+		}
+		seen[v] = struct{}{}
+		return true
 	})
 
 	return LexDictResponse{Matches: variants, Suggestions: suggestions}, nil
@@ -164,18 +167,16 @@ func (actions *Actions) findCandidates(ctx context.Context, corpusId, searchTerm
 	return nil, typoSuggestions, nil
 }
 
-// resolveLexItems finds all lexicon variants of the candidate and its "se"/"si" terms,
-// joins their source data and applies source-specific transformations. Each term
-// is searched in its own main source, so the variants do not depend on which term
-// the candidate was found by.
-func (actions *Actions) resolveLexItems(ctx context.Context, candidate LemmatizedTerm) ([]LexItem, error) {
-	db := actions.db.DB()
-
+// searchTermVariants finds lexicon variants of the candidate and its "se"/"si" terms.
+// Each term is searched in its own main source, so the variants do not depend
+// on which term the candidate was found by. If the candidate has no source,
+// its main source is used as well.
+func (actions *Actions) searchTermVariants(ctx context.Context, candidate LemmatizedTerm) ([]LexItem, error) {
 	var lexItems []LexItem
 	for _, searchTermVariant := range generatePossibleSearchTerms(candidate.Term) {
 		searchCandidate := candidate
 		searchCandidate.Term = searchTermVariant
-		if searchTermVariant != candidate.Term {
+		if searchTermVariant != candidate.Term || searchCandidate.Source == "" {
 			source, err := actions.findMainSource(ctx, searchTermVariant)
 			if err != nil {
 				return nil, err
@@ -185,14 +186,59 @@ func (actions *Actions) resolveLexItems(ctx context.Context, candidate Lemmatize
 			}
 			searchCandidate.Source = source
 		}
-		data, err := SearchVariants(ctx, db, searchCandidate)
+		data, err := SearchVariants(ctx, actions.db.DB(), searchCandidate)
 		if err != nil {
 			return nil, err
 		}
 		lexItems = append(lexItems, data...)
 	}
+	return lexItems, nil
+}
+
+// addProxyVariants marks variants having a proxy lemma as deferred (archaic) and appends
+// variants of their proxy lemmas (e.g. archaic "transfusní" links "transfúzní",
+// so current "transfuzní" and "transfúzní" are appended). Proxy lemmas
+// of the appended variants are not followed.
+func (actions *Actions) addProxyVariants(ctx context.Context, lexItems []LexItem) ([]LexItem, error) {
+	proxyLemmas, err := SearchProxyLemmas(ctx, actions.db.DB(), lexItems)
+	if err != nil {
+		return nil, err
+	}
+	proxies := make([]string, 0, len(proxyLemmas))
+	for i := range lexItems {
+		for _, proxy := range proxyLemmas[i] {
+			lexItems[i].IsDeferred = true
+			if !slices.Contains(proxies, proxy) {
+				proxies = append(proxies, proxy)
+			}
+		}
+	}
+	for _, proxy := range proxies {
+		data, err := actions.searchTermVariants(ctx, LemmatizedTerm{Term: proxy, Lemma: proxy, Sublemma: proxy})
+		if err != nil {
+			return nil, err
+		}
+		lexItems = append(lexItems, data...)
+	}
+	return lexItems, nil
+}
+
+// resolveLexItems finds all lexicon variants of the candidate and its "se"/"si" terms
+// (see searchTermVariants) including variants of their proxy lemmas (see addProxyVariants),
+// joins their source data and applies source-specific transformations.
+func (actions *Actions) resolveLexItems(ctx context.Context, candidate LemmatizedTerm) ([]LexItem, error) {
+	db := actions.db.DB()
+
+	lexItems, err := actions.searchTermVariants(ctx, candidate)
+	if err != nil {
+		return nil, err
+	}
 	if len(lexItems) == 0 {
 		return nil, nil
+	}
+	lexItems, err = actions.addProxyVariants(ctx, lexItems)
+	if err != nil {
+		return nil, err
 	}
 	// the same variant may be found in more sources (e.g. by the group of another term),
 	// the variant of the source with the highest priority is kept (see DTIJCR__MergeItems)
@@ -201,7 +247,7 @@ func (actions *Actions) resolveLexItems(ctx context.Context, candidate Lemmatize
 	})
 
 	env := TransformEnv{DB: db, SourcePriority: actions.sourcePriority}
-	lexItems, err := ApplyTransformations(ctx, env, lexItems, preSourceTransforms...)
+	lexItems, err = ApplyTransformations(ctx, env, lexItems, preSourceTransforms...)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +329,27 @@ func (actions *Actions) matchCorpusEntries(
 	return variants, nil
 }
 
-func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus corpusRef, variants []dictionary.Lemma) ([]dictionary.Lemma, error) {
+// isSearchedSublemma tests whether the user explicitly searched for the corpus entry
+// (with a single sublemma), i.e. the searched term (without reflexive particle)
+// is its sublemma or a form of the sublemma
+func isSearchedSublemma(entry dictionary.Lemma, searchTerm string) bool {
+	if len(entry.Sublemmas) == 0 {
+		return false
+	}
+	term, _ := splitReflexive(searchTerm)
+	sublemma := entry.Sublemmas[0].Value
+	if strings.EqualFold(sublemma, term) {
+		return true
+	}
+	return slices.ContainsFunc(entry.Forms, func(f dictionary.Form) bool {
+		return f.Sublemma == sublemma && strings.EqualFold(f.Value, term)
+	})
+}
+
+// addCorpusSublemmaVariants appends corpus-only variants which share lemma with some
+// of the variants but have a different sublemma. Such a variant is added only
+// if the user explicitly searched for it (see isSearchedSublemma).
+func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus corpusRef, searchTerm string, variants []dictionary.Lemma) ([]dictionary.Lemma, error) {
 	result := make([]dictionary.Lemma, 0, len(variants))
 	result = append(result, variants...)
 
@@ -308,6 +374,10 @@ func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus co
 		}
 		for _, candidate := range otherVariants {
 			if len(candidate.Sublemmas) == 0 {
+				continue
+			}
+			// only corpus variants explicitly searched by the user are added
+			if !isSearchedSublemma(candidate, searchTerm) {
 				continue
 			}
 			newSublemma := candidate.Sublemmas[0].Value

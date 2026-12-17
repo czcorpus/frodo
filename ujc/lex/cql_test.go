@@ -302,7 +302,7 @@ func TestCreateCQLTrace(t *testing.T) {
 		[]corpusFeatures{basicCorpus, lemmaCorpus, tagsetCorpus},
 		query,
 		map[string]dictMatch{
-			"basic": {Level: dictLevelPos, Entries: []dictionary.Lemma{{Lemma: "čurák", PoS: "N", TagKey: "N-M------------"}}},
+			"basic": {Level: dictLevelPos, Entries: []dictionary.Lemma{{Lemma: "čurák", Sublemmas: []dictionary.Sublemma{{Value: "čůrák"}}, PoS: "N", TagKey: "N-M------------"}}},
 			"lemma": {Blocked: true},
 		},
 		&trace,
@@ -310,7 +310,7 @@ func TestCreateCQLTrace(t *testing.T) {
 	assert.Equal(t, map[string]CQLCorpusTrace{
 		"basic": {
 			DictLevel:   "pos",
-			DictEntries: []string{"čurák/N/N-M------------"},
+			DictEntries: []string{"čurák/čůrák/N/N-M------------"},
 			Rules: []CQLTraceStep{{
 				Rule:  "Dict__Restrict",
 				Query: cqlQuery{Tokens: []cqlToken{{Lemma: "čurák", Sublemma: "čůrák", Pos: "N"}}},

@@ -67,9 +67,7 @@ func ReachedRecords(variants []LexItem) []DictRecord {
 				continue
 			}
 			for _, id := range ids {
-				key := id.Key
-				key.Lemma = variant.Key.Lemma
-				result = append(result, DictRecord{Source: source, ID: id.ID, Homonym: id.Homonym, Key: key})
+				result = append(result, DictRecord{Source: source, ID: id.ID, Homonym: id.Homonym, Key: id.Key})
 			}
 		}
 	}

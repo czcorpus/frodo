@@ -114,9 +114,14 @@ func newCQLCorpusTrace(match dictMatch, searched bool) CQLCorpusTrace {
 	if !searched {
 		return CQLCorpusTrace{DictLevel: "notSearched"}
 	}
+	// entries are described as lemma/sublemma/pos/tag key
 	entries := make([]string, len(match.Entries))
 	for i, entry := range match.Entries {
-		entries[i] = dictEntryKey(entry)
+		sublemmas := make([]string, len(entry.Sublemmas))
+		for j, sublemma := range entry.Sublemmas {
+			sublemmas[j] = sublemma.Value
+		}
+		entries[i] = strings.Join([]string{entry.Lemma, strings.Join(sublemmas, ","), entry.PoS, entry.TagKey}, "/")
 	}
 	return CQLCorpusTrace{DictLevel: match.Level.String(), DictEntries: entries, RelaxationBlocked: match.Blocked}
 }
