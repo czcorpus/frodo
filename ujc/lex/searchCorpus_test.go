@@ -228,3 +228,20 @@ func TestFindDictMatchesSkipped(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, []dictMatch{{}, {}}, matches)
 }
+
+func TestEnsureSearchedForm(t *testing.T) {
+	// lemmatized sublemma of the entry
+	entry := newLexEntry("bych", PosNoun, "")
+	entry.Sublemmas = append(entry.Sublemmas, dictionary.Sublemma{Value: "být"})
+	ensureSearchedForm(entry, "bysme", "být")
+	assert.Equal(t, dictionary.Form{Value: "bysme", Sublemma: "být"}, entry.Forms[1])
+
+	// sublemma not found in entry, the entry sublemma is used
+	entry = newLexEntry("bych", PosNoun, "")
+	ensureSearchedForm(entry, "bysme", "být")
+	assert.Equal(t, dictionary.Form{Value: "bysme", Sublemma: "bych"}, entry.Forms[1])
+
+	// existing form is not added
+	ensureSearchedForm(entry, "bych", "být")
+	assert.Len(t, entry.Forms, 2)
+}
