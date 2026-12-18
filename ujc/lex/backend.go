@@ -632,10 +632,14 @@ func SearchLexTerms(ctx context.Context, db *sql.DB, searchTerm LemmatizedTerm) 
 	if err := rows.Err(); err != nil {
 		return result, fmt.Errorf("failed to search lex term %q: %w", searchTerm.Term, err)
 	}
-	// exact term match first, then sublemma and lemma matches, then the closest terms
+	// exact term match first, then terms being the searched sublemma or lemma themselves
+	// (e.g. "být" for "bysme", not "bych" lemmatized as "být"), then sublemma
+	// and lemma matches, then the closest terms
 	slices.SortFunc(result, func(a, b LemmatizedTerm) int {
 		return cmp.Or(
 			preferEqual(a.Term, b.Term, searchTerm.Term),
+			preferEqual(a.Term, b.Term, searchTerm.Sublemma),
+			preferEqual(a.Term, b.Term, searchTerm.Lemma),
 			preferEqual(a.Sublemma, b.Sublemma, searchTerm.Sublemma),
 			preferEqual(a.Lemma, b.Lemma, searchTerm.Lemma),
 			cmp.Compare(a.Distance, b.Distance),

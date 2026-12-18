@@ -672,12 +672,21 @@ func attachCorpusSource(item *LexItem, entry *dictionary.Lemma, found []dictiona
 	}
 }
 
-// ensureSearchedForm adds the searched term to forms of the entry if the form is missing
+// ensureSearchedForm adds the searched term to forms of the entry if the form is missing.
+// The form sublemma must be one of the entry sublemmas, the first one is used otherwise
+// (e.g. lexicon "bych" is lemmatized as "být", but its entry is not found in corpus)
 func ensureSearchedForm(entry *dictionary.Lemma, searchTerm, formSublemma string) {
 	hasForm := slices.ContainsFunc(entry.Forms, func(f dictionary.Form) bool {
 		return f.Value == searchTerm
 	})
-	if !hasForm {
-		entry.Forms = append(entry.Forms, dictionary.Form{Value: searchTerm, Sublemma: formSublemma})
+	if hasForm {
+		return
 	}
+	hasSublemma := slices.ContainsFunc(entry.Sublemmas, func(s dictionary.Sublemma) bool {
+		return s.Value == formSublemma
+	})
+	if !hasSublemma && len(entry.Sublemmas) > 0 {
+		formSublemma = entry.Sublemmas[0].Value
+	}
+	entry.Forms = append(entry.Forms, dictionary.Form{Value: searchTerm, Sublemma: formSublemma})
 }

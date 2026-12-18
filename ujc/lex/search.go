@@ -401,21 +401,12 @@ func (actions *Actions) addCorpusSublemmaVariants(ctx context.Context, corpus co
 				continue
 			}
 
+			// the variant has no lexicon sources, entries of other variants
+			// are borrowed by the client if needed
 			newVariant, err := actions.newCorpusOnlyVariant(ctx, corpus, candidate, len(result))
 			if err != nil {
 				return nil, err
 			}
-			if variantExtra, ok := variant.ExtraData.(LexExtraData); ok {
-				newExtra := newVariant.ExtraData.(LexExtraData)
-				for source, ids := range variantExtra.Variant.Sources {
-					if source == SourceCorpus {
-						continue
-					}
-					newExtra.Variant.Sources[source] = append(newExtra.Variant.Sources[source], ids...)
-				}
-				newVariant.ExtraData = newExtra
-			}
-
 			result = append(result, newVariant)
 		}
 	}
